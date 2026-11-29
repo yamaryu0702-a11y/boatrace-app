@@ -292,29 +292,58 @@ def racer_rows(regno, stamp):
     return h.sort_values(["date", "race"]).reset_index(drop=True)
 
 
-@st.cache_data(max_entries=80, show_spinner=False)
-def racer_series(regno, stamp):
-    """平和島・多摩川での開催(連続して出走した期間)ごとの、予選の成績と、準優勝戦・優勝戦に進んだか"""
+PT = {1: 10, 2: 8, 3: 6, 4: 4, 5: 2, 6: 1}      # 予選の得点(着順ごと)
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def all_series(stamp):
+    """平和島・多摩川での、全選手の開催(同じ場に連続して出走した期間。間が2日以内)ごとの、予選の成績と、準優勝戦・優勝戦に進んだか"""
     R = _read_data("races", dtype={"venue": str}, usecols=["date", "venue", "race", "title"])
     En = _read_data("entries", dtype={"venue": str, "regno": str, "finish": str}, usecols=["date", "venue", "race", "regno", "finish"])
-    e = En[En.regno == regno].merge(R, on=["date", "venue", "race"], how="left")
-    if e.empty:
-        return pd.DataFrame()
+    e = En.merge(R, on=["date", "venue", "race"], how="left")
     e["d"] = pd.to_datetime(e.date)
     e["fin"] = pd.to_numeric(e.finish, errors="coerce")
     e["title"] = e.title.fillna("")
-    e = e.sort_values(["venue", "d"])
-    gap = e.groupby("venue").d.diff().dt.days
-    e["sid"] = ((gap.isna()) | (gap > 2)).groupby(e.venue).cumsum()
+    e = e.sort_values(["regno", "venue", "d"]).reset_index(drop=True)
+    gap = e.groupby(["regno", "venue"]).d.diff().dt.days
+    e["sid"] = ((gap.isna()) | (gap > 2)).groupby([e.regno, e.venue]).cumsum()
+    yo = e.title.str.contains("予選") & e.fin.notna()
+    e["y"] = yo.astype(int)
+    e["yfin"] = e.fin.where(yo)
+    e["ypt"] = e.fin.map(PT).where(yo)
+    e["adv"] = e.title.isin(["準優勝戦", "優勝戦"]).astype(int)
+    S = e.groupby(["regno", "venue", "sid"]).agg(start=("d", "min"), n=("y", "sum"), avg=("yfin", "mean"), ptsum=("ypt", "sum"), advance=("adv", "max")).reset_index()
+    S["rate"] = np.where(S.n > 0, S.ptsum / S.n.where(S.n > 0, 1), np.nan)
+    S["advance"] = S.advance.astype(bool)
     semi = R[R.title == "準優勝戦"].assign(d=lambda x: pd.to_datetime(x.date))
-    rows = []
-    for (v, _), g in e.groupby(["venue", "sid"]):
-        s0 = g.d.min()
-        sd = semi[(semi.venue == v) & (semi.d >= s0) & (semi.d <= s0 + pd.Timedelta(days=7))]
-        y = g[g.title.str.contains("予選")]
-        rows.append({"start": s0, "venue": v, "n": len(y), "avg": y.fin.mean() if len(y) else np.nan,
-                     "elig": len(sd) > 0, "advance": bool(g.title.isin(["準優勝戦", "優勝戦"]).any())})
-    return pd.DataFrame(rows).sort_values("start", ascending=False).reset_index(drop=True)
+    elig = np.zeros(len(S), dtype=bool)
+    for v, g in semi.groupby("venue"):
+        arr = np.sort(g.d.values)
+        m = (S.venue == v).to_numpy()
+        s0 = S.start.values[m]
+        i = np.searchsorted(arr, s0)
+        ok = i < len(arr)
+        near = np.where(ok, arr[np.minimum(i, len(arr) - 1)] <= s0 + np.timedelta64(7, "D"), False)
+        elig[m] = near
+    S["elig"] = elig
+    return S
+
+
+def racer_series(regno, stamp):
+    S = all_series(stamp)
+    return S[S.regno == regno].sort_values("start", ascending=False).reset_index(drop=True)
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def yosen_border(stamp):
+    """予選の得点率ごとの、準優勝戦に進んだ割合(平和島・多摩川、準優勝戦がある開催。予選を4走以上した選手)"""
+    S = all_series(stamp)
+    S = S[S.elig & (S.n >= 4)]
+    bins = [0, 5.0, 5.5, 6.0, 6.5, 7.0, 11]
+    lab = ["5.0未満", "5.0〜5.5", "5.5〜6.0", "6.0〜6.5", "6.5〜7.0", "7.0以上"]
+    S = S.assign(b=pd.cut(S.rate, bins, labels=lab, right=False))
+    t = S.groupby(["venue", "b"], observed=False).advance.agg(["size", "mean"]).reset_index()
+    return t, lab
 
 
 @st.cache_data(max_entries=1, show_spinner=False)
@@ -361,6 +390,29 @@ def motor_rank(venue, date_iso, stamp):
     D = pd.DataFrame(rows).sort_values("adj", ascending=False).reset_index(drop=True)
     D["rank"] = np.arange(1, len(D) + 1)
     return D
+
+
+def motor_users(venue, date_iso):
+    """モーター番号 → 今節に使っている選手(本日の番組表+直近1週間の出走)の文字列"""
+    today_ = {}
+    for (v, r, b), d in bent.items():
+        if v != venue:
+            continue
+        mn = pd.to_numeric(d.get("motor_no"), errors="coerce")
+        if pd.isna(mn):
+            continue
+        today_.setdefault(int(mn), {}).setdefault(str(d.get("name", "")), []).append(int(r))
+    per = int(np.searchsorted(ft.REPLACE.get(venue, []), date_iso, side="right"))
+    d0 = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=6)).isoformat()
+    X = E[(E.venue == venue) & (E.date >= d0) & (E.date < date_iso) & E.mkey.notna()]
+    X = X[X.mkey.str.startswith(f"{venue}_{per}_")]
+    past = {int(k): list(dict.fromkeys(g.name.astype(str))) for k, g in X.groupby("motor_no")}
+    out = {}
+    for mn in set(today_) | set(past):
+        parts = [f"{nm}({'・'.join(f'{r}R' for r in sorted(rs))})" for nm, rs in today_.get(mn, {}).items()]
+        parts += [f"{nm}(前日まで)" for nm in past.get(mn, []) if nm not in today_.get(mn, {})]
+        out[mn] = "、".join(parts)
+    return out
 
 
 def _stat_row(label, x):
@@ -433,7 +485,6 @@ def racer_panel(regno, key, motor=None):
             oth = ME[ME.mkey.isin(g.mkey) & (ME.regno != regno)].groupby("mkey").agg(on=("fin", "size"), ot3=("t3", "mean"))
             g = g.merge(oth, left_on="mkey", right_index=True, how="left")
             g["diff"] = (g.t3 - g.ot3) * 100
-            st.markdown("**モーターとの相性**(平和島・多摩川で、この選手が使ったモーター。同じモーターを、他の選手が使ったときと比べる)")
             if motor and motor[1] not in ("", None) and pd.notna(pd.to_numeric(motor[1], errors="coerce")):
                 mk = motor_key(motor[0], motor[2], pd.to_numeric(motor[1]))
                 cur = g[g.mkey == mk]
@@ -442,17 +493,19 @@ def racer_panel(regno, key, motor=None):
                 b = f"　／　この選手は、このモーターで {int(cur.n.iloc[0])}走・3連対率 {cur.t3.iloc[0] * 100:.1f}%" if len(cur) else "　／　この選手が、このモーターを使うのは、初めてです"
                 st.markdown(f'<div class="card"><h4>このレースで乗るモーター</h4><p style="font-size:.85rem;margin:0">{a}{b}</p></div>', unsafe_allow_html=True)
             sel = g[g.n >= 3].sort_values("n", ascending=False).head(10)
-            if len(sel):
-                rows_m = [[(f"{VNAME.get(r.venue, r.venue)} {int(r.motor)}号機", "l", ""), (str(r.start)[:7], "", ""), (str(int(r.n)), "", ""), (f"{r.w * 100:.0f}", "", ""),
-                           (f"{r.t3 * 100:.0f}", "", shade(r.t3 * 100, 100)), (f"{r.avg:.2f}", "", ""), (num(r.ot3 * 100, "{:.0f}"), "", ""),
-                           (f"{r['diff']:+.0f}" if pd.notna(r['diff']) else "—", "good" if pd.notna(r['diff']) and r['diff'] >= 10 else "", "")] for _, r in sel.iterrows()]
-                st.markdown(html_table([("モーター", True), ("使い始め", False), ("走数", False), ("1着率(%)", False), ("3連対率(%)", False), ("平均着順", False), ("他の選手の3連対率(%)", False), ("差(pt)", False)], rows_m), unsafe_allow_html=True)
-                tot = g.dropna(subset=["diff"])
-                w_ = tot.n.sum()
-                st.caption(f"使ったモーター {len(g)}台(3走以上は{len(sel)}台以上)。全体で、他の選手の3連対率との差は、平均 {(tot['diff'] * tot.n).sum() / w_:+.1f}pt。"
-                           "3走程度では、運のぶれが大きいので、10pt以上の差(緑)でも、参考程度に見てください。")
-            else:
-                st.caption("3走以上、同じモーターを使った記録がありません。")
+            tot = g.dropna(subset=["diff"])
+            w_ = tot.n.sum()
+            avg_diff = f"他の選手との差は、平均 {(tot['diff'] * tot.n).sum() / w_:+.1f}pt" if w_ else ""
+            with st.expander(f"過去に使ったモーター({len(g)}台。{avg_diff})"):
+                if len(sel):
+                    rows_m = [[(f"{VNAME.get(r.venue, r.venue)} {int(r.motor)}号機", "l", ""), (str(r.start)[:7], "", ""), (str(int(r.n)), "", ""),
+                               (f"{r.t3 * 100:.0f}", "", shade(r.t3 * 100, 100)), (num(r.ot3 * 100, "{:.0f}"), "", ""),
+                               (f"{r['diff']:+.0f}" if pd.notna(r['diff']) else "—", "good" if pd.notna(r['diff']) and r['diff'] >= 10 else "", "")] for _, r in sel.iterrows()]
+                    st.markdown(html_table([("モーター", True), ("使い始め", False), ("走数", False), ("3連対率(%)", False), ("他の選手(%)", False), ("差(pt)", False)], rows_m), unsafe_allow_html=True)
+                    st.caption("3走以上使ったモーターのうち、走数の多い順に、最大10台。『他の選手』は、同じモーターを、他の選手が使ったときの3連対率。"
+                               "3走程度では、運のぶれが大きいので、10pt以上の差(緑)でも、参考程度に見てください。")
+                else:
+                    st.caption("3走以上、同じモーターを使った記録がありません。")
     except Exception:  # noqa: BLE001
         pass
     # 着順の推移(10走の移動平均。下ほど良い)
@@ -466,8 +519,8 @@ def racer_panel(regno, key, motor=None):
         st.markdown("**着順の推移**(10走の移動平均。上ほど良い)")
         st.altair_chart(ch, width="stretch")
     # 直近の出走
-    st.markdown("**直近の出走**")
-    rc = h.tail(15).iloc[::-1]
+    st.markdown("**直近5走**")
+    rc = h.tail(5).iloc[::-1]
     rows_r = [[(r.date[5:], "l", ""), (VNAME.get(r.venue, r.venue), "l", ""), (f"{int(r.race)}R", "", ""), (chip(int(r.boat)), "", ""),
                (num(r.c, "{:.0f}"), "", ""), (num(r.fin, "{:.0f}") if pd.notna(r.fin) else str(r.finish), "", shade(7 - r.fin, 6) if pd.notna(r.fin) and r.fin <= 3 else ""),
                (num(r.st, "{:.2f}"), "", "")] for r in rc.itertuples()]
@@ -482,9 +535,31 @@ def racer_panel(regno, key, motor=None):
         k = int(S.advance.sum())
         st.markdown(f"**予選の突破**(平和島・多摩川の、準優勝戦がある開催): {k} / {len(S)}開催で、準優勝戦か優勝戦に進出")
         rows_s = [[(r.start.strftime("%m/%d"), "l", ""), (VNAME.get(r.venue, r.venue), "l", ""), (str(int(r.n)), "", ""), (num(r.avg, "{:.2f}"), "", ""),
-                   ("進出" if r.advance else "予選敗退", "good" if r.advance else "", "")] for r in S.head(8).itertuples()]
-        st.markdown(html_table([("開催(開始日)", True), ("場", True), ("予選の走数", False), ("予選の平均着順", False), ("結果", False)], rows_s), unsafe_allow_html=True)
+                   (num(r.rate, "{:.2f}"), "", shade(r.rate, 10)), ("進出" if r.advance else "予選敗退", "good" if r.advance else "", "")] for r in S.head(8).itertuples()]
+        st.markdown(html_table([("開催(開始日)", True), ("場", True), ("予選の走数", False), ("予選の平均着順", False), ("予選の得点率", False), ("結果", False)], rows_s), unsafe_allow_html=True)
         st.caption("同じ場に、連続して(間が2日以内)出走した期間を、1開催としています。進出は、準優勝戦か優勝戦に、出走したかどうかです。")
+        try:
+            bt, blab = yosen_border(data_stamp())
+            vcodes = [v for v in ("04", "05")]
+            hdr = [("予選の得点率", True)] + [(f"{VNAME[v]}(進出率)", False) for v in vcodes]
+            brow = []
+            for b in blab:
+                row = [(b, "l", "")]
+                for v in vcodes:
+                    q = bt[(bt.venue == v) & (bt.b == b)]
+                    row.append((f"{q['mean'].iloc[0] * 100:.0f}%({int(q['size'].iloc[0])}人)" if len(q) and q["size"].iloc[0] >= 20 else "—", "",
+                                shade(q["mean"].iloc[0] * 100, 100) if len(q) and q["size"].iloc[0] >= 20 else ""))
+                brow.append(row)
+            st.markdown("**予選を突破する条件**")
+            st.markdown("- 予選は、着順ごとに得点が付きます(1着10点、2着8点、3着6点、4着4点、5着2点、6着1点)。得点の合計を、走った回数で割った**得点率**の、高い順に、準優勝戦に進みます。\n"
+                        "- 通常は、上位18名(準優勝戦3レース×6名)が、準優勝戦に進みます。開催の日程や、出場人数によって、変わる場合があります。\n"
+                        "- 準優勝戦では、各組の上位2着以内が、優勝戦に進みます(優勝戦は6名)。\n"
+                        "- 実際の得点率には、事故点(フライング・出遅れ・欠場など)による減点も含まれます。この画面の得点率は、着順だけから計算した目安です。")
+            st.markdown(html_table(hdr, brow), unsafe_allow_html=True)
+            st.caption("過去の平和島・多摩川の、準優勝戦がある開催で、予選を4走以上した選手の、得点率ごとの準優進出率(実績)。20人未満の区分は、表示しません。"
+                       "目安: 得点率5.5〜6.0で、進出は約5割、6.0〜6.5で、約7〜8割、7.0以上で、ほぼ進出できます。")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ------------------------------------------------------------------ 本体
@@ -586,17 +661,14 @@ if ss.get("race") is None:
         else:
             st.caption("直近60走の成績から、乗った選手の実力を引いた『3連対の上乗せ』の高い順です。予想のモデルが使っているモーターの指標と、同じ考え方です。"
                        "走数が少ないモーターは、順位があてになりません。")
-            mrows = [[(str(int(r["rank"])), "l", ""), (f"{int(r.motor)}号機", "l", ""), (f"{r.adj:+.1f}", "", shade(max(r.adj, 0), 15)), (f"{r.t3:.0f}", "", shade(r.t3, 100)),
-                      (f"{r.w:.0f}", "", ""), (num(r.o2, "{:.1f}"), "", ""), (str(int(r.n)) + ("" if r.n >= 15 else "(少)"), "", ""), (r["last"][5:], "", "")]
+            users = motor_users(venue, date_iso)
+            mrows = [[(str(int(r["rank"])), "l", ""), (f"{int(r.motor)}号機", "l", ""), (users.get(int(r.motor), "—"), "l", ""),
+                      (f"{r.adj:+.1f}", "", shade(max(r.adj, 0), 15)), (f"{r.t3:.0f}", "", shade(r.t3, 100)),
+                      (f"{r.w:.0f}", "", ""), (num(r.o2, "{:.1f}"), "", ""), (str(int(r.n)) + ("" if r.n >= 15 else "(少)"), "", "")]
                      for _, r in MR.iterrows()]
-            st.markdown(html_table([("順位", True), ("モーター", True), ("上乗せ(pt)", False), ("3連対率(%)", False), ("1着率(%)", False),
-                                    ("公式2連率(%)", False), ("走数", False), ("最終使用", False)], mrows), unsafe_allow_html=True)
-    with st.expander("🔎 選手のデータを見る(名前・登番で検索)"):
-        ri = racer_index(data_stamp())
-        lab = {r["regno"]: f"{r['name']}　{r['class']}　{r['regno']}" for _, r in ri.iterrows()}
-        pick = st.selectbox("選手(入力して絞り込めます)", [""] + list(lab), format_func=lambda x: lab.get(x, "選んでください"), key="rp_pick")
-        if pick:
-            racer_panel(pick, "list")
+            st.markdown(html_table([("順位", True), ("モーター", True), ("今節の使用選手", True), ("上乗せ(pt)", False), ("3連対率(%)", False), ("1着率(%)", False),
+                                    ("公式2連率(%)", False), ("走数", False)], mrows), unsafe_allow_html=True)
+            st.caption("今節の使用選手: 本日の番組表の、選手(カッコ内は出走するレース)。本日出走しない選手は、直近1週間に、そのモーターを使った選手を、『前日まで』と表示します。")
     st.query_params.clear()
     st.stop()
 
@@ -683,11 +755,7 @@ rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l"
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
-with st.expander("🔎 選手のデータを見る(このレースの6人)"):
-    _opts = [b for b in sorted(_reg) if _reg[b]]
-    _who = st.radio("選手", _opts, horizontal=True, format_func=lambda b: f"{EMOJI[b - 1]} {bb[bb.boat == b]['name'].iloc[0]}", key=f"rp_who_{race}") if _opts else None
-    if _who:
-        racer_panel(_reg[_who], f"d{race}", motor=(venue, (bent.get((venue, race, _who)) or {}).get("motor_no"), date_iso))
+st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。")
 
 g1, g2 = st.columns(2)
 with g1:

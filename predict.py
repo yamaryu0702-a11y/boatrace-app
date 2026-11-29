@@ -85,6 +85,32 @@ def history_form(H, regnos, boats):
     return out
 
 
+# ------------------------------------------------------------ スリットの予想(1着率には影響させない。表示専用)
+# 12分類のうち、逃げやすい形(1,2,3,4,5,7,その他)になる確率を、平均ST(枠なり)から予想するロジスティック回帰(全期間で学習。検証: AUC0.60)
+SLIT_MU = [0.158216, 0.160798, 0.161075, 0.161654, 0.162927, 0.162959, 0.024097, 0.002647, 0.002484, -0.012315, -0.000503, 0.00014, -0.027461, -0.00014, -0.003666, -0.002507, -0.002484]
+SLIT_SD = [0.025482, 0.025761, 0.025812, 0.026246, 0.027057, 0.028035, 0.028106, 0.020839, 0.019949, 0.031874, 0.021046, 0.021156, 0.02828, 0.021156, 0.026196, 0.02172, 0.019949]
+SLIT_COEF = [-0.016851, -0.094764, -0.000705, 0.043094, -0.001327, -0.032704, -0.065654, 0.070796, 0.051249, 0.073772, -0.055448, 0.071482, 0.030269, -0.071482, 0.001025, 0.0017, -0.051249]
+SLIT_B = 0.573949
+
+
+def _slit_stats(F):
+    s = list(F)
+    m = lambda *ix: float(np.mean([s[i - 1] for i in ix]))
+    return [m(3, 4, 5, 6) - m(1, 2), m(4, 5, 6) - m(1, 2, 3), s[1] - max(s[0], s[2]), m(2, 3) - m(1, 4, 5, 6), m(3, 4) - m(1, 2, 5, 6),
+            min(s[0], s[1], s[3], s[4], s[5]) - s[2], m(1, 2, 5, 6) - m(3, 4), s[0] - m(2, 3, 4, 5, 6), m(1, 2, 3, 4) - m(5, 6), m(1, 2, 3) - m(4, 5, 6)]
+
+
+def slit_easy_prob(st6):
+    """6艇(枠順)の平均STから、逃げやすいスリットの形になる確率(0〜1)。平均STが4艇未満しか無いときはNone"""
+    a = np.array(st6, dtype=float)
+    if np.isnan(a).sum() > 2:
+        return None
+    a[np.isnan(a)] = np.nanmean(a)
+    x = np.array(list(a) + [a[0] - a[1:].min()] + _slit_stats(a))
+    z = float(((x - np.array(SLIT_MU)) / np.array(SLIT_SD)) @ np.array(SLIT_COEF) + SLIT_B)
+    return 1 / (1 + np.exp(-z))
+
+
 def motor_scores(E, L, date, venue):
     """モーターの直近成績(他の選手が使った直近60走の、実力から見た期待との差)"""
     if (L.motor_2r.fillna(0) == 0).all():
@@ -319,6 +345,13 @@ def condition_tags(venue, race, pkim, p1, mp, easy):
     return tags
 
 
+def _slit_pct(d):
+    if "f20_st" not in d.columns:
+        return None
+    q = slit_easy_prob(d.sort_values("boat").f20_st.tolist())
+    return None if q is None else round(q * 100)
+
+
 def collect_app(venue, date, race, d, pkim, p, mp, label, L):
     """Webアプリ用のデータ(レース・艇・3連単の上位)を集める"""
     from trifecta_lib import PERMS
@@ -337,7 +370,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
         "p1": round(p1 * 100), "p1_label": label, "mando": None if mp is None else round(mp * 100),
         "tide": "" if not tn else f"{tn} {lv:.0f}cm",
         "tide_judge": "" if not tn else ("逃げやすい" if easy else ("逃げにくい" if hard else "判定なし")),
-        "tags": " / ".join(tags), "n_tags": len(tags),
+        "tags": " / ".join(tags), "n_tags": len(tags), "p_slit": _slit_pct(d),
         "top_combo": COMBO[top[0]], "top_prob": round(float(p[top[0]]) * 100, 1),
     })
     for _, r in d.iterrows():

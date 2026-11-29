@@ -642,18 +642,20 @@ if ss.get("race") is None:
     b2.caption(f"展示タイム入りのレース: {n_ex}/{len(races)}　／　モデルの学習: {trained} まで")
     MXW = B.groupby("race").win.max()
     heads = [("R", True), ("締切", False), ("型(本命の1着%)", False), ("1号艇の1着(%)", False), ("逃げ(%)", False), ("差し(%)", False), ("まくり(%)", False),
-             ("まくり差し(%)", False), ("万舟(%)", False), ("潮", True), ("潮の判定", True), ("目印", False), ("本命の3連単", False), ("確率(%)", False)]
+             ("まくり差し(%)", False), ("万舟(%)", False), ("逃げやすいスリット(%)", False), ("潮", True), ("潮の判定", True), ("目印", False), ("本命の3連単", False), ("確率(%)", False)]
     rows = []
     for _, x in R.iterrows():
         mando_hot = pd.notna(x.mando) and x.mando >= 25
         rows.append([(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={int(x.race)}" target="_self">{int(x.race)}R</a>', "l race", ""), (x.deadline or "—", "", ""),
                      (f"{kata(MXW[x.race])[0]} ({MXW[x.race]:.0f})", "", kata(MXW[x.race])[1]), (num(x.p1), "", shade(x.p1, 100)),
                      (num(x.p_nige), "", ""), (num(x.p_sashi), "", ""), (num(x.p_makuri), "", ""), (num(x.p_mz), "", ""),
-                     (num(x.mando), "hot" if mando_hot else "", ""), (x.tide or "—", "l", ""), (x.tide_judge or "—", "l", ""),
+                     (num(x.mando), "hot" if mando_hot else "", ""), (num(x.get("p_slit")), "", ""), (x.tide or "—", "l", ""), (x.tide_judge or "—", "l", ""),
                      (str(int(x.n_tags)), "good" if x.n_tags > 0 else "", ""), (combo_html(x.top_combo), "", ""), (num(x.top_prob, "{:.1f}"), "", "")])
     st.markdown(html_table(heads, rows), unsafe_allow_html=True)
     st.caption("レース名(1R, 2R …)を押すと、そのレースの詳細ページに移ります。　"
-               "型: 本命(1着確率が最も高い艇)の確率が、55%以上なら「明確」、35%未満なら「混戦」。混戦は、点数が増えて回収率も上がりにくいので、見送りも選択肢です。")
+               "型: 本命(1着確率が最も高い艇)の確率が、55%以上なら「明確」、35%未満なら「混戦」。混戦は、点数が増えて回収率も上がりにくいので、見送りも選択肢です。　"
+               "逃げやすいスリット(%): 各艇の平均STだけから予想した、スリットの形が「逃げやすい形」(内側から順に先行・横一線・1,2が先行・スロー勢が先行・2号艇の壁なし・中へこみ・その他)になる確率。"
+               "1着率の計算には使っていない独立した参考値です(検証: 約50〜75%の範囲。高いほど、逃げ率が約43%→61%と上がる傾向。当たりはゆるやか)。")
     with st.expander(f"⚙️ {NAMES[venue]}のモーター順位(今期)"):
         MR = motor_rank(venue, date_iso, data_stamp())
         if not len(MR):
@@ -748,8 +750,16 @@ def motor_rank_cell(x):
     return (f"{int(mn)}号機 {int(r['rank'])}位/{tot}" + ("" if r.n >= 15 else "(少)"), "", st_)
 
 
-heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("3連対率(%)", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+_t = TA[TA.rid == r.rid]
+_p2 = {}   # 各艇の2連対率(%): 3連単120通りのうち、その艇が1着か2着の出目の確率の合計
+for _cb, _pb in zip(_t.combo, _t.prob):
+    _a, _b = _cb.split("-")[:2]
+    _p2[int(_a)] = _p2.get(int(_a), 0.0) + float(_pb)
+    _p2[int(_b)] = _p2.get(int(_b), 0.0) + float(_pb)
+
+heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
 rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+         (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
@@ -761,7 +771,7 @@ g1, g2 = st.columns(2)
 with g1:
     tags = [x for x in str(r.tags).split(" / ") if x]
     tag_html = "".join(f'<span class="tag{" warn" if x.startswith("万舟") else ""}">{x}</span>' for x in tags) or "当てはまる目印はありません"
-    st.markdown(f'<div class="card"><h4>決まり手の確率(%)</h4>{kim_bar(r)}<p style="font-size:.8rem;margin:0 0 8px">型 <b style="{kata(B[B.race == r.race].win.max())[1]}">{kata(B[B.race == r.race].win.max())[0]}</b>(本命の1着 {B[B.race == r.race].win.max():.0f}%)　1号艇の1着 <b>{r.p1}%</b>　万舟 <b>{"—" if pd.isna(r.mando) else int(r.mando)}%</b></p>'
+    st.markdown(f'<div class="card"><h4>決まり手の確率(%)</h4>{kim_bar(r)}<p style="font-size:.8rem;margin:0 0 8px">型 <b style="{kata(B[B.race == r.race].win.max())[1]}">{kata(B[B.race == r.race].win.max())[0]}</b>(本命の1着 {B[B.race == r.race].win.max():.0f}%)　1号艇の1着 <b>{r.p1}%</b>　万舟 <b>{"—" if pd.isna(r.mando) else int(r.mando)}%</b><br>逃げやすいスリットになる確率(平均STからの予想・1着率には不使用) <b>{num(r.get("p_slit"))}%</b></p>'
                 f'<h4>目印</h4><div style="font-size:.78rem;color:#8b97a8;margin-bottom:4px">検証で回収率が比較的高かった条件。買いの推奨ではありません</div>{tag_html}</div>', unsafe_allow_html=True)
 with g2:
     tt = T[T.rid == r.rid].sort_values("rank")

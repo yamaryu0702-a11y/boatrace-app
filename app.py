@@ -5,6 +5,7 @@
 import datetime as dt
 import itertools
 import json
+import os
 import re
 import threading
 import unicodedata
@@ -84,17 +85,29 @@ st.markdown("""
 
 
 # ------------------------------------------------------------------ データ
-@st.cache_resource(show_spinner="学習データと特徴量を読み込み中…(初回のみ)")
-def _load():
+HFILE = "data/history.csv.gz"
+
+
+def data_stamp():
+    """成績ファイルの更新時刻。GitHub Actionsが毎朝データを更新したら、この値が変わる"""
+    try:
+        return int(os.path.getmtime(HFILE))
+    except OSError:
+        return 0
+
+
+@st.cache_resource(show_spinner="学習データと特徴量を読み込み中…(データ更新時のみ)", max_entries=2)
+def _load(stamp):
     E, mu, sd = ft.build_dataset()
-    H = pd.read_csv("data/history.csv.gz", dtype={"venue": str, "regno": str, "finish": str, "course": str})
+    H = pd.read_csv(HFILE, dtype={"venue": str, "regno": str, "finish": str, "course": str})
     return E, mu, sd, H, ft.MOTOR_SD
 
 
 def load_state():
     # build_dataset が features.MOTOR_SD を設定する。ファイル更新でモジュールが読み込み直されると、
-    # キャッシュ済みの結果だけが残って MOTOR_SD が None に戻るので、毎回、設定し直す
-    E, mu, sd, H, msd = _load()
+    # キャッシュ済みの結果だけが残って MOTOR_SD が None に戻るので、毎回、設定し直す。
+    # stamp(ファイルの更新時刻)を渡して、成績が更新されたら、キャッシュを作り直す(再起動不要)
+    E, mu, sd, H, msd = _load(data_stamp())
     ft.MOTOR_SD = msd
     return E, mu, sd, H
 
@@ -109,7 +122,7 @@ def get_program(date_iso):
 
 
 @st.cache_data(show_spinner="予想を計算中…", max_entries=30)
-def compute(date_iso, venue, before_json):
+def compute(date_iso, venue, before_json, stamp=0):
     E, mu, sd, H = load_state()
     prog = get_program(date_iso)
     bent, brace = prog
@@ -139,7 +152,7 @@ GAPS = [-0.08, -0.04, 0.0, 0.04, 0.08, 0.12]
 
 
 @st.cache_data(show_spinner="確率の変動を計算中…", max_entries=40)
-def sensitivity(date_iso, venue, race, before_json):
+def sensitivity(date_iso, venue, race, before_json, stamp=0):
     """1艇だけ展示タイムを動かして(平均より g 秒速い)、その艇の1着率・3連対率がどう変わるかをモデルで計算する"""
     E, mu, sd, H = load_state()
     bent, brace = get_program(date_iso)
@@ -246,6 +259,215 @@ def html_table(heads, rows):
     return f'<div class="wrap"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+# ------------------------------------------------------------------ 選手のデータ
+VNAME = {"01": "桐生", "02": "戸田", "03": "江戸川", "04": "平和島", "05": "多摩川", "06": "浜名湖", "07": "蒲郡", "08": "常滑", "09": "津",
+         "10": "三国", "11": "びわこ", "12": "住之江", "13": "尼崎", "14": "鳴門", "15": "丸亀", "16": "児島", "17": "宮島", "18": "徳山",
+         "19": "下関", "20": "若松", "21": "芦屋", "22": "福岡", "23": "唐津", "24": "大村"}
+
+
+def _read_data(name, **kw):
+    """クラウドでは圧縮(.csv.gz)、手元では.csv。どちらでも読めるようにする"""
+    p = f"data/{name}.csv.gz"
+    if not os.path.exists(p):
+        p = f"data/{name}.csv"
+    return pd.read_csv(p, **kw)
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def racer_index(stamp):
+    """選手の一覧(平和島・多摩川に出走した選手): 登番・名前・級・最後の出走日"""
+    X = E.sort_values("date").drop_duplicates("regno", keep="last")[["regno", "name", "class", "date"]]
+    return X.sort_values("name").reset_index(drop=True)
+
+
+@st.cache_data(max_entries=80, show_spinner=False)
+def racer_rows(regno, stamp):
+    """その選手の全国の出走(history)。着順・ST・進入コースを数値にしておく"""
+    h = H[H.regno == regno].copy()
+    h["fin"] = pd.to_numeric(h.finish, errors="coerce")
+    h.loc[~h.fin.between(1, 6), "fin"] = np.nan
+    h["st"] = pd.to_numeric(h.start_time, errors="coerce")
+    h.loc[~h.st.between(0, 0.4), "st"] = np.nan          # F・L・異常値は平均に入れない
+    h["c"] = pd.to_numeric(h.course, errors="coerce")
+    return h.sort_values(["date", "race"]).reset_index(drop=True)
+
+
+@st.cache_data(max_entries=80, show_spinner=False)
+def racer_series(regno, stamp):
+    """平和島・多摩川での開催(連続して出走した期間)ごとの、予選の成績と、準優勝戦・優勝戦に進んだか"""
+    R = _read_data("races", dtype={"venue": str}, usecols=["date", "venue", "race", "title"])
+    En = _read_data("entries", dtype={"venue": str, "regno": str, "finish": str}, usecols=["date", "venue", "race", "regno", "finish"])
+    e = En[En.regno == regno].merge(R, on=["date", "venue", "race"], how="left")
+    if e.empty:
+        return pd.DataFrame()
+    e["d"] = pd.to_datetime(e.date)
+    e["fin"] = pd.to_numeric(e.finish, errors="coerce")
+    e["title"] = e.title.fillna("")
+    e = e.sort_values(["venue", "d"])
+    gap = e.groupby("venue").d.diff().dt.days
+    e["sid"] = ((gap.isna()) | (gap > 2)).groupby(e.venue).cumsum()
+    semi = R[R.title == "準優勝戦"].assign(d=lambda x: pd.to_datetime(x.date))
+    rows = []
+    for (v, _), g in e.groupby(["venue", "sid"]):
+        s0 = g.d.min()
+        sd = semi[(semi.venue == v) & (semi.d >= s0) & (semi.d <= s0 + pd.Timedelta(days=7))]
+        y = g[g.title.str.contains("予選")]
+        rows.append({"start": s0, "venue": v, "n": len(y), "avg": y.fin.mean() if len(y) else np.nan,
+                     "elig": len(sd) > 0, "advance": bool(g.title.isin(["準優勝戦", "優勝戦"]).any())})
+    return pd.DataFrame(rows).sort_values("start", ascending=False).reset_index(drop=True)
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def kim_table(stamp):
+    K = _read_data("kimarite", dtype={"venue": str}, usecols=["date", "venue", "race", "kimarite"])
+    K["race"] = pd.to_numeric(K.race, errors="coerce")
+    K["kimarite"] = K.kimarite.fillna("")
+    return K.drop_duplicates(["date", "venue", "race"])
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def motor_entries(stamp):
+    """平和島・多摩川の出走ごとの、使ったモーター(1年ごとに全台入れ替わるので、期間も区別する)と着順"""
+    En = _read_data("entries", dtype={"venue": str, "regno": str, "finish": str}, usecols=["date", "venue", "race", "regno", "finish", "motor_no"])
+    En["motor_no"] = pd.to_numeric(En.motor_no, errors="coerce")
+    En["fin"] = pd.to_numeric(En.finish, errors="coerce")
+    En = En[En.motor_no.between(1, 99) & En.fin.between(1, 6)].copy()
+    per = [int(np.searchsorted(ft.REPLACE.get(v, []), d, side="right")) for v, d in zip(En.venue, En.date)]
+    En["mkey"] = En.venue + "_" + pd.Series(per, index=En.index).astype(str) + "_" + En.motor_no.astype(int).astype(str)
+    En["t3"] = (En.fin <= 3).astype(float)
+    En["w"] = (En.fin == 1).astype(float)
+    return En
+
+
+def motor_key(venue, date_iso, motor_no):
+    per = int(np.searchsorted(ft.REPLACE.get(venue, []), date_iso, side="right"))
+    return f"{venue}_{per}_{int(motor_no)}"
+
+
+def _stat_row(label, x):
+    f = x.fin.dropna()
+    if len(f) == 0:
+        return [(label, "l", ""), ("0", "", "")] + [("—", "", "")] * 5
+    return [(label, "l", ""), (str(len(f)), "", ""), (f"{(f == 1).mean() * 100:.1f}", "", shade((f == 1).mean() * 100, 60)),
+            (f"{(f <= 2).mean() * 100:.1f}", "", shade((f <= 2).mean() * 100, 80)), (f"{(f <= 3).mean() * 100:.1f}", "", shade((f <= 3).mean() * 100, 100)),
+            (f"{f.mean():.2f}", "", ""), (num(x.st.mean(), "{:.3f}"), "", "")]
+
+
+def racer_panel(regno, key, motor=None):
+    """motor: (場コード, モーター番号, 日付) 。このレースで乗るモーターとの相性を出すとき"""
+    h = racer_rows(regno, data_stamp())
+    idx = racer_index(data_stamp())
+    info = idx[idx.regno == regno]
+    nm = info.name.iloc[0] if len(info) else ""
+    cl = info["class"].iloc[0] if len(info) else ""
+    if h.empty:
+        st.info(f"{nm or regno} の出走データがありません。")
+        return
+    st.markdown(f'<div class="card"><h4>{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
+                f'データ: {h.date.min()} 〜 {h.date.max()}(全国 {int(h.fin.notna().sum())}走)</span></h4></div>', unsafe_allow_html=True)
+    o1, o2 = st.columns(2)
+    scope = o1.radio("場", ["全国", "平和島", "多摩川"], horizontal=True, key=f"rp_s_{key}")
+    nlast = o2.radio("範囲", ["直近30走", "直近60走", "直近100走", "すべて"], horizontal=True, index=1, key=f"rp_n_{key}")
+    x = h if scope == "全国" else h[h.venue == {"平和島": "04", "多摩川": "05"}[scope]]
+    if nlast != "すべて":
+        x = x.tail(int(re.sub(r"\D", "", nlast)))
+    st.caption(f"{scope}・{nlast}: {int(x.fin.notna().sum())}走" + (f"({x.date.min()} 〜 {x.date.max()})" if len(x) else ""))
+    heads = [("", True), ("出走", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均着順", False), ("平均ST", False)]
+    st.markdown("**全体と、場別**")
+    rows_v = [_stat_row("この範囲 全体", x)] + [_stat_row(VNAME.get(v, v), x[x.venue == v]) for v in ("04", "05") if (x.venue == v).any()]
+    others = x[~x.venue.isin(["04", "05"])]
+    if len(others):
+        rows_v.append(_stat_row("その他の場", others))
+    st.markdown(html_table(heads, rows_v), unsafe_allow_html=True)
+    st.markdown("**進入コース別**(実際に走ったコース)")
+    rows_c = [_stat_row(f"{int(c)}コース", x[x.c == c]) for c in range(1, 7)]
+    st.markdown(html_table([("コース", True)] + heads[1:], rows_c), unsafe_allow_html=True)
+    # 決まり手(勝ち方・負け方)。決まり手は、全国のレースで記録されている
+    K = kim_table(data_stamp())
+    xk = x.assign(race=pd.to_numeric(x.race, errors="coerce")).merge(K, on=["date", "venue", "race"], how="left")
+    xk["kimarite"] = xk.kimarite.fillna("")
+    xk = xk[xk.fin.notna() & (xk.kimarite != "")]
+    st.markdown("**決まり手の得意・不得意**(この範囲の、1コースの時と、2〜6コースの時)")
+    in1, out = xk[xk.c == 1], xk[xk.c >= 2]
+    p = lambda m, n: f"{m.sum() / n * 100:.1f}" if n else "—"
+    if len(in1):
+        n1 = len(in1); w1 = in1.fin == 1; lose = in1.fin != 1
+        st.markdown(html_table([("1コースの時", True), ("走数", False), ("逃げ(%)", False), ("差された(%)", False), ("まくられた(%)", False), ("まくり差された(%)", False), ("抜かれた他(%)", False)],
+                                [[("1コース", "l", ""), (str(n1), "", ""), (p(w1, n1), "", shade(w1.mean() * 100, 80)),
+                                  (p(lose & (in1.kimarite == "差し"), n1), "", ""), (p(lose & (in1.kimarite == "まくり"), n1), "", ""),
+                                  (p(lose & (in1.kimarite == "まくり差し"), n1), "", ""), (p(lose & in1.kimarite.isin(["抜き", "恵まれ"]), n1), "", "")]]), unsafe_allow_html=True)
+    if len(out):
+        n2 = len(out); w2 = out.fin == 1
+        st.markdown(html_table([("2〜6コースの時", True), ("走数", False), ("1着率(%)", False), ("差しで1着(%)", False), ("まくりで1着(%)", False), ("まくり差しで1着(%)", False), ("抜きで1着(%)", False)],
+                                [[("2〜6コース", "l", ""), (str(n2), "", ""), (p(w2, n2), "", shade(w2.mean() * 100, 30)),
+                                  (p(w2 & (out.kimarite == "差し"), n2), "", ""), (p(w2 & (out.kimarite == "まくり"), n2), "", ""),
+                                  (p(w2 & (out.kimarite == "まくり差し"), n2), "", ""), (p(w2 & out.kimarite.isin(["抜き", "恵まれ"]), n2), "", "")]]), unsafe_allow_html=True)
+    if not len(in1) and not len(out):
+        st.caption("この範囲に、決まり手のデータがありません。")
+    # モーターとの相性(平和島・多摩川で使ったモーター)
+    try:
+        ME = motor_entries(data_stamp())
+        mine = ME[ME.regno == regno]
+        if len(mine):
+            g = mine.groupby("mkey").agg(venue=("venue", "first"), motor=("motor_no", "first"), start=("date", "min"), n=("fin", "size"),
+                                         w=("w", "mean"), t3=("t3", "mean"), avg=("fin", "mean")).reset_index()
+            oth = ME[ME.mkey.isin(g.mkey) & (ME.regno != regno)].groupby("mkey").agg(on=("fin", "size"), ot3=("t3", "mean"))
+            g = g.merge(oth, left_on="mkey", right_index=True, how="left")
+            g["diff"] = (g.t3 - g.ot3) * 100
+            st.markdown("**モーターとの相性**(平和島・多摩川で、この選手が使ったモーター。同じモーターを、他の選手が使ったときと比べる)")
+            if motor and motor[1] not in ("", None) and pd.notna(pd.to_numeric(motor[1], errors="coerce")):
+                mk = motor_key(motor[0], motor[2], pd.to_numeric(motor[1]))
+                cur = g[g.mkey == mk]
+                allm = ME[ME.mkey == mk]
+                a = f"{VNAME.get(motor[0], motor[0])} {int(pd.to_numeric(motor[1]))}号機: 他の選手の3連対率 {allm.t3.mean() * 100:.1f}%({len(allm)}走)" if len(allm) else "このモーターの過去の成績はありません"
+                b = f"　／　この選手は、このモーターで {int(cur.n.iloc[0])}走・3連対率 {cur.t3.iloc[0] * 100:.1f}%" if len(cur) else "　／　この選手が、このモーターを使うのは、初めてです"
+                st.markdown(f'<div class="card"><h4>今回のモーター</h4><p style="font-size:.85rem;margin:0">{a}{b}</p></div>', unsafe_allow_html=True)
+            sel = g[g.n >= 3].sort_values("n", ascending=False).head(10)
+            if len(sel):
+                rows_m = [[(f"{VNAME.get(r.venue, r.venue)} {int(r.motor)}号機", "l", ""), (str(r.start)[:7], "", ""), (str(int(r.n)), "", ""), (f"{r.w * 100:.0f}", "", ""),
+                           (f"{r.t3 * 100:.0f}", "", shade(r.t3 * 100, 100)), (f"{r.avg:.2f}", "", ""), (num(r.ot3 * 100, "{:.0f}"), "", ""),
+                           (f"{r['diff']:+.0f}" if pd.notna(r['diff']) else "—", "good" if pd.notna(r['diff']) and r['diff'] >= 10 else "", "")] for _, r in sel.iterrows()]
+                st.markdown(html_table([("モーター", True), ("使い始め", False), ("走数", False), ("1着率(%)", False), ("3連対率(%)", False), ("平均着順", False), ("他の選手の3連対率(%)", False), ("差(pt)", False)], rows_m), unsafe_allow_html=True)
+                tot = g.dropna(subset=["diff"])
+                w_ = tot.n.sum()
+                st.caption(f"使ったモーター {len(g)}台(3走以上は{len(sel)}台以上)。全体で、他の選手の3連対率との差は、平均 {(tot['diff'] * tot.n).sum() / w_:+.1f}pt。"
+                           "3走程度では、運のぶれが大きいので、10pt以上の差(緑)でも、参考程度に見てください。")
+            else:
+                st.caption("3走以上、同じモーターを使った記録がありません。")
+    except Exception:  # noqa: BLE001
+        pass
+    # 着順の推移(10走の移動平均。下ほど良い)
+    f = x.dropna(subset=["fin"]).reset_index(drop=True)
+    if len(f) >= 15:
+        f["no"] = np.arange(1, len(f) + 1)
+        f["ma"] = f.fin.rolling(10, min_periods=5).mean()
+        ch = alt.Chart(f.dropna(subset=["ma"])).mark_line(color="#22d3ee").encode(
+            x=alt.X("no:Q", title="走(古い→新しい)"), y=alt.Y("ma:Q", title="10走の平均着順", scale=alt.Scale(reverse=True, domain=[1, 6])),
+            tooltip=["date", "ma"]).properties(height=170)
+        st.markdown("**着順の推移**(10走の移動平均。上ほど良い)")
+        st.altair_chart(ch, width="stretch")
+    # 直近の出走
+    st.markdown("**直近の出走**")
+    rc = h.tail(15).iloc[::-1]
+    rows_r = [[(r.date[5:], "l", ""), (VNAME.get(r.venue, r.venue), "l", ""), (f"{int(r.race)}R", "", ""), (chip(int(r.boat)), "", ""),
+               (num(r.c, "{:.0f}"), "", ""), (num(r.fin, "{:.0f}") if pd.notna(r.fin) else str(r.finish), "", shade(7 - r.fin, 6) if pd.notna(r.fin) and r.fin <= 3 else ""),
+               (num(r.st, "{:.2f}"), "", "")] for r in rc.itertuples()]
+    st.markdown(html_table([("日付", True), ("場", True), ("R", False), ("枠", False), ("進入", False), ("着順", False), ("ST", False)], rows_r), unsafe_allow_html=True)
+    # 予選の突破(平和島・多摩川の、準優勝戦がある開催)
+    try:
+        S = racer_series(regno, data_stamp())
+    except Exception:  # noqa: BLE001
+        S = pd.DataFrame()
+    S = S[S.elig & (S.n >= 3)] if len(S) else S
+    if len(S):
+        k = int(S.advance.sum())
+        st.markdown(f"**予選の突破**(平和島・多摩川の、準優勝戦がある開催): {k} / {len(S)}開催で、準優勝戦か優勝戦に進出")
+        rows_s = [[(r.start.strftime("%m/%d"), "l", ""), (VNAME.get(r.venue, r.venue), "l", ""), (str(int(r.n)), "", ""), (num(r.avg, "{:.2f}"), "", ""),
+                   ("進出" if r.advance else "予選敗退", "good" if r.advance else "", "")] for r in S.head(8).itertuples()]
+        st.markdown(html_table([("開催(開始日)", True), ("場", True), ("予選の走数", False), ("予選の平均着順", False), ("結果", False)], rows_s), unsafe_allow_html=True)
+        st.caption("同じ場に、連続して(間が2日以内)出走した期間を、1開催としています。進出は、準優勝戦か優勝戦に、出走したかどうかです。")
+
+
 # ------------------------------------------------------------------ 本体
 today = dt.datetime.now(JST).date()
 st.markdown('<div class="hero"><h1>🚤 ボートレース予想</h1><p>平和島・多摩川　指数v4(決まり手 × 艇の強さ × 潮 × モーター)</p></div>', unsafe_allow_html=True)
@@ -294,7 +516,7 @@ if ss.get("ctx") != (date_iso, venue):
     ss["ctx"] = (date_iso, venue)
     ss["race"] = None
 
-data, trained = compute(date_iso, venue, merged_before(date_iso, venue))
+data, trained = compute(date_iso, venue, merged_before(date_iso, venue), data_stamp())
 R, B, T, S2, S3 = data["races"], data["boats"], data["tri"], data["second"], data["third"]
 TA = data["tri_all"]   # 3連単120通りすべて(出目入力用)
 
@@ -325,6 +547,12 @@ if ss.get("race") is None:
     st.markdown(html_table(heads, rows), unsafe_allow_html=True)
     st.caption("レース名(1R, 2R …)を押すと、そのレースの詳細ページに移ります。　"
                "型: 本命(1着確率が最も高い艇)の確率が、55%以上なら「明確」、35%未満なら「混戦」。混戦は、点数が増えて回収率も上がりにくいので、見送りも選択肢です。")
+    with st.expander("🔎 選手のデータを見る(名前・登番で検索)"):
+        ri = racer_index(data_stamp())
+        lab = {r["regno"]: f"{r['name']}　{r['class']}　{r['regno']}" for _, r in ri.iterrows()}
+        pick = st.selectbox("選手(入力して絞り込めます)", [""] + list(lab), format_func=lambda x: lab.get(x, "選んでください"), key="rp_pick")
+        if pick:
+            racer_panel(pick, "list")
     st.query_params.clear()
     st.stop()
 
@@ -380,6 +608,16 @@ rows = [[(chip(x.boat), "l", ""), (str(x["name"]), "l", ""), (str(x["class"]), "
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", "")]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
+
+with st.expander("🔎 選手のデータを見る(このレースの6人)"):
+    _ri = racer_index(data_stamp())
+    _by_name = _ri.drop_duplicates("name", keep="last").set_index("name").regno.to_dict()
+    _reg = {int(x.boat): (str(x.regno) if "regno" in bb.columns and pd.notna(x.get("regno")) else _by_name.get(str(x["name"]), ""))
+            for _, x in bb.iterrows()}
+    _opts = [b for b in sorted(_reg) if _reg[b]]
+    _who = st.radio("選手", _opts, horizontal=True, format_func=lambda b: f"{EMOJI[b - 1]} {bb[bb.boat == b]['name'].iloc[0]}", key=f"rp_who_{race}") if _opts else None
+    if _who:
+        racer_panel(_reg[_who], f"d{race}", motor=(venue, (bent.get((venue, race, _who)) or {}).get("motor_no"), date_iso))
 
 g1, g2 = st.columns(2)
 with g1:
@@ -588,7 +826,7 @@ pc2.altair_chart(pie(s2, "second", "2着"), width="stretch")
 
 st.markdown("**展示タイムの「平均からの差」による、確率の変動**")
 if st.checkbox("この数字を見る(各艇の展示タイムを、平均より速く/遅くしたときの1着率・3連対率)", key=f"sens_{race}"):
-    sens, cur = sensitivity(date_iso, venue, race, merged_before(date_iso, venue))
+    sens, cur = sensitivity(date_iso, venue, race, merged_before(date_iso, venue), data_stamp())
     which = st.radio("見る確率", ["1着率", "3連対率"], horizontal=True, key=f"sensw_{race}", label_visibility="collapsed")
     j = 0 if which == "1着率" else 1
     heads = [("艇", True)] + ([("いまの差(秒)", False)] if cur else []) + [(("±0.00(平均)" if g == 0 else f"{g:+.2f}"), False) for g in GAPS]

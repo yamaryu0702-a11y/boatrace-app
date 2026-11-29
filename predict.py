@@ -341,7 +341,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
         "top_combo": COMBO[top[0]], "top_prob": round(float(p[top[0]]) * 100, 1),
     })
     for _, r in d.iterrows():
-        APP["boats"].append({"rid": rid, "venue": venue, "race": int(race), "boat": int(r.boat), "name": r["name"], "class": r["class"],
+        APP["boats"].append({"rid": rid, "venue": venue, "race": int(race), "boat": int(r.boat), "regno": str(r.regno), "name": r["name"], "class": r["class"],
                              "win": round(r.win_prob * 100, 1), "top3": round(r.top3_prob * 100, 1),
                              "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r)})
     # 各艇が1着のとき、2着がどの艇になるかの確率(%)

@@ -344,6 +344,25 @@ def motor_key(venue, date_iso, motor_no):
     return f"{venue}_{per}_{int(motor_no)}"
 
 
+@st.cache_data(max_entries=8, show_spinner=False)
+def motor_rank(venue, date_iso, stamp):
+    """その日より前の、今期(モーターが入れ替わってから)の、モーターの順位。
+    指標=直近60走の『3連対の上乗せ』(実際の3連対 − 乗った選手の実力から見た期待)の合計÷(走数+20)。予想のモデルのモーターの指標(mo60)と同じ考え方"""
+    per = int(np.searchsorted(ft.REPLACE.get(venue, []), date_iso, side="right"))
+    X = E[(E.venue == venue) & (E.date < date_iso) & E.mkey.notna()]
+    X = X[X.mkey.str.startswith(f"{venue}_{per}_")]
+    rows = []
+    for _, g in X.groupby("mkey"):
+        g = g.sort_values(["date", "race"]).tail(60)
+        rows.append({"motor": int(g.motor_no.iloc[0]), "n": len(g), "adj": g.r_top3.sum() / (len(g) + 20) * 100,
+                     "t3": g.top3.mean() * 100, "w": g.win.mean() * 100, "o2": g.motor_2r.iloc[-1], "last": g.date.iloc[-1]})
+    if not rows:
+        return pd.DataFrame(columns=["motor", "n", "adj", "t3", "w", "o2", "last", "rank"])
+    D = pd.DataFrame(rows).sort_values("adj", ascending=False).reset_index(drop=True)
+    D["rank"] = np.arange(1, len(D) + 1)
+    return D
+
+
 def _stat_row(label, x):
     f = x.fin.dropna()
     if len(f) == 0:
@@ -421,7 +440,7 @@ def racer_panel(regno, key, motor=None):
                 allm = ME[ME.mkey == mk]
                 a = f"{VNAME.get(motor[0], motor[0])} {int(pd.to_numeric(motor[1]))}号機: 他の選手の3連対率 {allm.t3.mean() * 100:.1f}%({len(allm)}走)" if len(allm) else "このモーターの過去の成績はありません"
                 b = f"　／　この選手は、このモーターで {int(cur.n.iloc[0])}走・3連対率 {cur.t3.iloc[0] * 100:.1f}%" if len(cur) else "　／　この選手が、このモーターを使うのは、初めてです"
-                st.markdown(f'<div class="card"><h4>今回のモーター</h4><p style="font-size:.85rem;margin:0">{a}{b}</p></div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="card"><h4>このレースで乗るモーター</h4><p style="font-size:.85rem;margin:0">{a}{b}</p></div>', unsafe_allow_html=True)
             sel = g[g.n >= 3].sort_values("n", ascending=False).head(10)
             if len(sel):
                 rows_m = [[(f"{VNAME.get(r.venue, r.venue)} {int(r.motor)}号機", "l", ""), (str(r.start)[:7], "", ""), (str(int(r.n)), "", ""), (f"{r.w * 100:.0f}", "", ""),
@@ -506,6 +525,19 @@ if len(venues) == 1:
     st.subheader(NAMES[venue])
 races = sorted({k[1] for k in bent if k[0] == venue})
 
+# ---- 選手の個別ページ(選手名のリンクから) ----
+if qp.get("p"):
+    _rr, _pb = qp.get("race", ""), qp.get("b", "")
+    if _rr.isdigit():
+        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={_rr}" target="_self">← {NAMES[venue]} {_rr}R に戻る</a>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}" target="_self">← レース一覧に戻る</a>', unsafe_allow_html=True)
+    _motor = None
+    if _rr.isdigit() and _pb.isdigit():
+        _motor = (venue, (bent.get((venue, int(_rr), int(_pb))) or {}).get("motor_no"), date_iso)
+    racer_panel(qp.get("p"), "page", motor=_motor)
+    st.stop()
+
 ss = st.session_state
 if not ss.get("qp_done"):   # レース名のリンクから開いたとき、そのレースの詳細に飛ぶ
     ss["qp_done"] = True
@@ -547,6 +579,18 @@ if ss.get("race") is None:
     st.markdown(html_table(heads, rows), unsafe_allow_html=True)
     st.caption("レース名(1R, 2R …)を押すと、そのレースの詳細ページに移ります。　"
                "型: 本命(1着確率が最も高い艇)の確率が、55%以上なら「明確」、35%未満なら「混戦」。混戦は、点数が増えて回収率も上がりにくいので、見送りも選択肢です。")
+    with st.expander(f"⚙️ {NAMES[venue]}のモーター順位(今期)"):
+        MR = motor_rank(venue, date_iso, data_stamp())
+        if not len(MR):
+            st.caption("この日より前の、今期のモーターの成績がありません。")
+        else:
+            st.caption("直近60走の成績から、乗った選手の実力を引いた『3連対の上乗せ』の高い順です。予想のモデルが使っているモーターの指標と、同じ考え方です。"
+                       "走数が少ないモーターは、順位があてになりません。")
+            mrows = [[(str(int(r["rank"])), "l", ""), (f"{int(r.motor)}号機", "l", ""), (f"{r.adj:+.1f}", "", shade(max(r.adj, 0), 15)), (f"{r.t3:.0f}", "", shade(r.t3, 100)),
+                      (f"{r.w:.0f}", "", ""), (num(r.o2, "{:.1f}"), "", ""), (str(int(r.n)) + ("" if r.n >= 15 else "(少)"), "", ""), (r["last"][5:], "", "")]
+                     for _, r in MR.iterrows()]
+            st.markdown(html_table([("順位", True), ("モーター", True), ("上乗せ(pt)", False), ("3連対率(%)", False), ("1着率(%)", False),
+                                    ("公式2連率(%)", False), ("走数", False), ("最終使用", False)], mrows), unsafe_allow_html=True)
     with st.expander("🔎 選手のデータを見る(名前・登番で検索)"):
         ri = racer_index(data_stamp())
         lab = {r["regno"]: f"{r['name']}　{r['class']}　{r['regno']}" for _, r in ri.iterrows()}
@@ -603,17 +647,43 @@ with st.expander("展示タイムを手入力して、再計算する", expanded
             st.rerun()
 
 # 艇の表
-heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("3連対率(%)", False), ("展示タイム", False), ("モーター2連率(%)", False)]
-rows = [[(chip(x.boat), "l", ""), (str(x["name"]), "l", ""), (str(x["class"]), "l", ""), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
-         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", "")]
+_ri = racer_index(data_stamp())
+_by_name = _ri.drop_duplicates("name", keep="last").set_index("name").regno.to_dict()
+_reg = {int(x.boat): (str(x.regno) if "regno" in bb.columns and pd.notna(x.get("regno")) else _by_name.get(str(x["name"]), ""))
+        for _, x in bb.iterrows()}
+
+
+def name_link(x):
+    """選手名を、その選手の個別ページへのリンクにする"""
+    reg = _reg.get(int(x.boat), "")
+    if not reg:
+        return str(x["name"])
+    return f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={race}&amp;p={reg}&amp;b={int(x.boat)}" target="_self">{x["name"]}</a>'
+
+
+_MR = motor_rank(venue, date_iso, data_stamp())
+_MRI = _MR.set_index("motor") if len(_MR) else _MR
+
+
+def motor_rank_cell(x):
+    """この艇のモーターの順位(今期の全モーター中)。上位1/3は緑、下位1/3は黄色"""
+    mn = pd.to_numeric((bent.get((venue, race, int(x.boat))) or {}).get("motor_no"), errors="coerce")
+    if pd.isna(mn) or not len(_MR) or int(mn) not in _MRI.index:
+        return ("—", "", "")
+    r = _MRI.loc[int(mn)]
+    tot = len(_MR)
+    st_ = "color:#3fb950;font-weight:700" if r["rank"] <= tot / 3 else ("color:#f0b429;font-weight:700" if r["rank"] > tot * 2 / 3 else "")
+    return (f"{int(mn)}号機 {int(r['rank'])}位/{tot}" + ("" if r.n >= 15 else "(少)"), "", st_)
+
+
+heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("3連対率(%)", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
+st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
 with st.expander("🔎 選手のデータを見る(このレースの6人)"):
-    _ri = racer_index(data_stamp())
-    _by_name = _ri.drop_duplicates("name", keep="last").set_index("name").regno.to_dict()
-    _reg = {int(x.boat): (str(x.regno) if "regno" in bb.columns and pd.notna(x.get("regno")) else _by_name.get(str(x["name"]), ""))
-            for _, x in bb.iterrows()}
     _opts = [b for b in sorted(_reg) if _reg[b]]
     _who = st.radio("選手", _opts, horizontal=True, format_func=lambda b: f"{EMOJI[b - 1]} {bb[bb.boat == b]['name'].iloc[0]}", key=f"rp_who_{race}") if _opts else None
     if _who:

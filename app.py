@@ -757,15 +757,15 @@ for _cb, _pb in zip(_t.combo, _t.prob):
     _p2[int(_a)] = _p2.get(int(_a), 0.0) + float(_pb)
     _p2[int(_b)] = _p2.get(int(_b), 0.0) + float(_pb)
 
-heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
 rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
-         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
+         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
-st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。")
+st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。")
 
 g1, g2 = st.columns(2)
 with g1:

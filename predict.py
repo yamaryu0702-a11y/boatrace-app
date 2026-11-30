@@ -376,6 +376,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
     for _, r in d.iterrows():
         APP["boats"].append({"rid": rid, "venue": venue, "race": int(race), "boat": int(r.boat), "regno": str(r.regno), "name": r["name"], "class": r["class"],
                              "win": round(r.win_prob * 100, 1), "top3": round(r.top3_prob * 100, 1),
+                             "f20_st": None if pd.isna(r.get("f20_st")) else round(float(r.f20_st), 3),
                              "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r)})
     # 各艇が1着のとき、2着がどの艇になるかの確率(%)
     for a in range(6):

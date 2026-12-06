@@ -354,6 +354,120 @@ def kim_table(stamp):
     return K.drop_duplicates(["date", "venue", "race"])
 
 
+# 1号艇の差され率 × 2号艇の差し率(全国の決まり手から。20走分の全体平均で平滑化)。高/低の境は、全国のレースでの中央値
+SASHI_PRIOR = (0.1253, 0.0846)
+SASHI_CUT = (0.1141, 0.0806)
+# 全国133,711R(2021年以降)の実績: 差し決着, 2号艇1着, 2-1, 1-2 (%)、ひとこと
+SASHI_GROUPS = {
+    (True, True): (18.5, 21.6, 10.0, 18.2, "2号艇の差しが最も決まりやすい"),
+    (True, False): (13.4, 12.9, 5.4, 14.3, "1号艇は弱めだが、2号艇は差せない。3号艇より外が勝ちやすい"),
+    (False, False): (7.4, 7.4, 3.4, 19.2, "1号艇が最も堅い"),
+    (False, True): (10.4, 11.7, 6.1, 25.6, "1号艇が逃げても、2号艇が2着に残りやすい(1-2が最多)"),
+}
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def sashi_rates(stamp):
+    """選手ごとの、1コースでの差され率と、2コースでの差し率(全国)"""
+    K = kim_table(stamp)
+    h = H[["date", "venue", "race", "regno", "course", "finish"]].copy()
+    h["race"] = pd.to_numeric(h.race, errors="coerce")
+    h = h.merge(K, on=["date", "venue", "race"], how="inner")
+    h = h[h.kimarite.isin(["逃げ", "差し", "まくり", "まくり差し", "抜き", "恵まれ"])]
+    win, sashi = h.finish == "01", h.kimarite == "差し"
+    c1, c2 = h.course.astype(str).str.strip() == "1", h.course.astype(str).str.strip() == "2"
+    g = pd.DataFrame({"regno": h.regno, "n1": c1, "s1": c1 & ~win & sashi, "n2": c2, "a2": c2 & win & sashi}).groupby("regno").sum()
+    g["sasare"] = (g.s1 + 20 * SASHI_PRIOR[0]) / (g.n1 + 20)
+    g["sashi"] = (g.a2 + 20 * SASHI_PRIOR[1]) / (g.n2 + 20)
+    return g
+
+
+KIM3 = ("差し", "まくり", "まくり差し")
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def kim_course_rates(stamp):
+    """選手×コースごとの決まり手の率(全国)。1コースは負け方(差され・捲られ・捲り差され)、2〜6コースは勝ち方(差し・捲り・捲り差し)。
+    そのコースの全体平均で20走分平滑化。戻り値: (選手×コースの表, コースごとの全体平均)"""
+    K = kim_table(stamp)
+    h = H[["date", "venue", "race", "regno", "course", "finish"]].copy()
+    h["race"] = pd.to_numeric(h.race, errors="coerce")
+    h = h.merge(K, on=["date", "venue", "race"], how="inner")
+    h = h[h.kimarite.isin(["逃げ", "差し", "まくり", "まくり差し", "抜き", "恵まれ"])]
+    h["c"] = pd.to_numeric(h.course, errors="coerce")
+    h = h[h.c.between(1, 6)]
+    win = h.finish == "01"
+    hit = {k: ((h.c == 1) & ~win & (h.kimarite == k)) | ((h.c >= 2) & win & (h.kimarite == k)) for k in KIM3}
+    d = pd.DataFrame({"regno": h.regno, "c": h.c.astype(int), **{k: v.astype(int) for k, v in hit.items()}})
+    avg = d.groupby("c")[list(KIM3)].mean()
+    g = d.groupby(["regno", "c"]).agg(n=("c", "size"), **{k: (k, "sum") for k in KIM3})
+    cc = g.index.get_level_values("c")
+    for k in KIM3:
+        g[k] = (g[k] + 20 * avg[k].reindex(cc).to_numpy()) / (g.n + 20)
+    return g, avg
+
+
+def kim_rates_card(regs, names):
+    """各艇の、その枠のコースでの決まり手の率。全国平均より高いほど濃い色"""
+    g, avg = kim_course_rates(data_stamp())
+    heads = [("艇", True), ("選手", True), ("そのコースの走数", False), ("差し率 / 差され率(%)", False), ("捲り率 / 捲られ率(%)", False), ("捲り差し率 / 捲り差され率(%)", False)]
+    rows = []
+    for b in range(1, 7):
+        reg = regs.get(b, "")
+        row = [(chip(b), "l", ""), (names.get(b, ""), "l", "")]
+        if (reg, b) in g.index:
+            x = g.loc[(reg, b)]
+            row.append((str(int(x.n)), "", ""))
+            for k in KIM3:
+                v, a = float(x[k]) * 100, float(avg.at[b, k]) * 100
+                lift = v / a if a > 0 else 1
+                sty = ("background:rgba(240,180,41,.35);font-weight:700" if lift >= 1.3 else ("background:rgba(240,180,41,.15)" if lift >= 1.1 else
+                       ("color:#8b97a8" if lift <= 0.8 else "")))
+                row.append((f"{v:.1f}<span style='font-size:.7rem;color:#8b97a8'> (平均{a:.1f})</span>", "", sty))
+        else:
+            row += [("—", "", "")] * 4
+        rows.append(row)
+    return ('<div class="card"><h4>決まり手の率(各艇が、この枠のコースで走ったとき・全国)</h4>'
+            '<div style="font-size:.75rem;color:#8b97a8;margin-bottom:4px">1号艇は負け方(1コースで差された・捲られた・捲り差された率)、'
+            '2〜6号艇は勝ち方(そのコースで差し・捲り・捲り差しで1着になった率)。(平均)は、そのコースの全選手の平均。'
+            '平均の1.3倍以上は濃い黄色、1.1倍以上は薄い黄色、0.8倍以下は灰色。走数が少ない選手は平均に寄せています。</div>'
+            + html_table(heads, rows) + '</div>')
+
+
+def sashi_card(reg1, reg2, name1, name2, model):
+    """差され率×差し率の4分類を、2×2のマスで表示する。今のレースのマスを強調"""
+    SR = sashi_rates(data_stamp())
+    if reg1 not in SR.index or reg2 not in SR.index:
+        return '<div class="card"><h4>1号艇の差され率 × 2号艇の差し率</h4><p style="font-size:.8rem">選手のデータがありません</p></div>'
+    s, a = float(SR.at[reg1, "sasare"]), float(SR.at[reg2, "sashi"])
+    hs, ha = s >= SASHI_CUT[0], a >= SASHI_CUT[1]
+
+    def cell(k):
+        d1, w2, t21, t12, msg = SASHI_GROUPS[k]
+        on = k == (hs, ha)
+        sty = ("border:2px solid #22d3ee;background:rgba(34,211,238,.14);" if on else "border:1px solid rgba(139,151,168,.35);opacity:.6;")
+        lab = f'差され率 {"高" if k[0] else "低"} × 差し率 {"高" if k[1] else "低"}'
+        return (f'<div style="{sty}border-radius:8px;padding:8px 10px;font-size:.78rem;line-height:1.5">'
+                f'<b>{"▶ このレース　" if on else ""}{lab}</b><br>{msg}<br>'
+                f'差し決着 <b>{d1}%</b>　2号艇1着 <b>{w2}%</b><br>2-1 <b>{t21}%</b>　1-2 <b>{t12}%</b></div>')
+
+    bar = lambda v, cut, mx: (f'<span style="display:inline-block;width:90px;height:8px;background:rgba(139,151,168,.25);border-radius:4px;position:relative;vertical-align:middle">'
+                              f'<span style="position:absolute;left:0;top:0;height:8px;width:{min(v / mx, 1) * 100:.0f}%;background:#22d3ee;border-radius:4px"></span>'
+                              f'<span style="position:absolute;left:{cut / mx * 100:.0f}%;top:-3px;height:14px;border-left:2px solid #f0b429"></span></span>')
+    head = (f'<p style="font-size:.8rem;margin:0 0 6px">1号艇 {name1} の差され率 <b>{s * 100:.1f}%</b> {bar(s, SASHI_CUT[0], 0.25)}'
+            f'　(境 {SASHI_CUT[0] * 100:.1f}%)<br>2号艇 {name2} の差し率 <b>{a * 100:.1f}%</b> {bar(a, SASHI_CUT[1], 0.20)}'
+            f'　(境 {SASHI_CUT[1] * 100:.1f}%)</p>')
+    grid = ('<div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:stretch">'
+            '<div></div><div style="font-size:.72rem;color:#8b97a8;text-align:center">2号艇の差し率 低</div><div style="font-size:.72rem;color:#8b97a8;text-align:center">2号艇の差し率 高</div>'
+            f'<div style="font-size:.72rem;color:#8b97a8;writing-mode:vertical-rl;text-align:center">差され率 高</div>{cell((True, False))}{cell((True, True))}'
+            f'<div style="font-size:.72rem;color:#8b97a8;writing-mode:vertical-rl;text-align:center">差され率 低</div>{cell((False, False))}{cell((False, True))}</div>')
+    w2, t21, t12 = model
+    foot = (f'<p style="font-size:.78rem;margin:8px 0 0">このレースのモデルの確率: 2号艇1着 <b>{w2:.1f}%</b>　2-1 <b>{t21:.1f}%</b>　1-2 <b>{t12:.1f}%</b></p>'
+            '<div style="font-size:.72rem;color:#8b97a8">マスの数字は、全国の過去のレース(約13万R)で、同じ組み合わせだったときの実績です。'
+            'モデルの確率にも、この傾向はほぼ織り込まれています(検証済み)。レースを読む目安として使ってください。</div>')
+    return f'<div class="card"><h4>1号艇の差され率 × 2号艇の差し率</h4>{head}{grid}{foot}</div>'
+
+
 @st.cache_data(max_entries=1, show_spinner=False)
 def motor_entries(stamp):
     """平和島・多摩川の出走ごとの、使ったモーター(1年ごとに全台入れ替わるので、期間も区別する)と着順"""
@@ -778,6 +892,13 @@ with g2:
     rows = [[(str(int(x["rank"])), "l", ""), (combo_html(x.combo), "l", ""), (num(x.prob, "{:.2f}"), "", shade(x.prob, 10))] for _, x in tt.iterrows()]
     st.markdown('<div class="card"><h4>3連単の確率 上位12通り</h4>' + html_table([("順位", True), ("出目", True), ("確率(%)", False)], rows)
                 + "</div>", unsafe_allow_html=True)
+
+_pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
+_c21 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("2-1-"))
+_c12 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("1-2-"))
+_nm = {int(x.boat): str(x["name"]) for _, x in bb.iterrows()}
+st.markdown(kim_rates_card(_reg, _nm), unsafe_allow_html=True)
+st.markdown(sashi_card(_reg.get(1, ""), _reg.get(2, ""), _nm.get(1, ""), _nm.get(2, ""), (_pw.get(2, 0.0), _c21, _c12)), unsafe_allow_html=True)
 
 st.markdown("**買い目の確率を見る(直接入力・フォーメーション・ボックス)**")
 st.caption("買い目は最大3セットまで。セットごとに、入力のしかたを選べます。確率はモデルの推定値です。")

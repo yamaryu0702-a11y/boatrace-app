@@ -292,6 +292,88 @@ def racer_rows(regno, stamp):
     return h.sort_values(["date", "race"]).reset_index(drop=True)
 
 
+RT_GROUPS = [("1コース", 0), ("2コース", 1), ("3・4コース", 2), ("5・6コース", 3)]   # ratings.GROUP と同じ分け方
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def rating_rank(stamp):
+    """自作レーティング(ratings.py)での全国順位。対象は現役(最終出走から180日以内・50走以上)。
+    総合 = 総合力R、コース別 = R + コース別の得手不得手Rc"""
+    import pickle
+    import ratings
+    s = pickle.load(open(ratings.STATE_FILE, "rb"))
+    regs = pd.Series(s["regs"])                      # regno -> 行番号
+    d = pd.DataFrame({"regno": regs.index.astype(str)}, index=regs.to_numpy()).sort_index()
+    d["R"] = s["R"][d.index]
+    for nm_, g in RT_GROUPS:
+        d[nm_] = s["R"][d.index] + s["Rc"][d.index, g]
+    h = H[H.finish.str.fullmatch(r"0[1-6]", na=False)]
+    last, n = h.groupby("regno").date.max(), h.groupby("regno").size()
+    cut = (pd.to_datetime(h.date.max()) - pd.Timedelta(days=180)).strftime("%Y-%m-%d")
+    d = d[(d.regno.map(last).fillna("") >= cut) & (d.regno.map(n).fillna(0) >= 50)].copy()
+    for c in ["R"] + [nm_ for nm_, _ in RT_GROUPS]:
+        d[c + "_rk"] = d[c].rank(ascending=False, method="min").astype(int)
+    return d.set_index("regno"), len(d)
+
+
+# レーティング(走る前・コース別の得手不得手と当地適性込み)と成績の関係。全国、2026-01-01〜2026-11-18、292,716走。
+# コースごとに、そのコースを走った選手を、レーティングで20%ずつ5段階に分けた。cuts はその区切りの値
+RT_TABLE = dict(period="2026年1月〜11月の全国 約29万走",
+                cuts=[[-0.286, 0.342, 0.857, 1.442], [-0.501, 0.097, 0.609, 1.173], [-0.522, 0.074, 0.586, 1.152],
+                      [-0.567, 0.044, 0.571, 1.156], [-0.655, -0.027, 0.504, 1.119], [-0.896, -0.214, 0.379, 1.019]],
+                t3=[[64.0, 79.1, 85.9, 90.1, 92.3], [38.8, 52.4, 60.9, 67.7, 70.8], [36.3, 48.0, 58.4, 64.9, 69.2],
+                    [26.6, 40.8, 49.6, 56.9, 63.6], [19.7, 30.7, 38.7, 46.8, 54.6], [6.9, 13.4, 22.0, 29.8, 38.2]],
+                win=[[31.9, 47.7, 58.4, 66.9, 75.0], [5.0, 10.3, 14.1, 17.4, 20.9], [5.4, 9.0, 12.6, 17.4, 20.9],
+                     [4.3, 7.4, 10.0, 13.4, 16.9], [2.1, 3.7, 5.4, 7.9, 11.6], [0.5, 1.0, 1.5, 2.4, 4.3]])
+RT_BANDS = ["下位20%", "20〜40%", "40〜60%", "60〜80%", "上位20%"]
+RT_CGROUP = [0, 1, 2, 2, 3, 3]          # コース → RT_GROUPS の番号
+
+
+def rating_course_tables(r):
+    """r: rating_rank の1行(None なら、ハイライトなし)。コース別×5段階の3連対率・1着率の表。この選手の段階を黄色で示す"""
+    band = []
+    for c in range(6):
+        if r is None:
+            band.append(-1)
+        else:
+            v = r[RT_GROUPS[RT_CGROUP[c]][0]]
+            band.append(int(np.searchsorted(RT_TABLE["cuts"][c], v, side="right")))
+    heads = [("コース", True)] + [(b, False) for b in RT_BANDS]
+    out = []
+    for key, title in (("t3", "3連対率(%)"), ("win", "1着率(%)")):
+        rows = [[(f"{c + 1}コース", "l", "")] + [(f"{v:.1f}", "hot" if band[c] == i else "", "") for i, v in enumerate(RT_TABLE[key][c])]
+                for c in range(6)]
+        out.append((title, html_table(heads, rows)))
+    return out
+
+
+def rating_card(regno):
+    try:
+        d, tot = rating_rank(data_stamp())
+    except Exception:  # noqa: BLE001
+        return
+    if regno not in d.index:
+        st.caption("レーティング順位: 対象外(直近180日に出走がない、または全国50走未満)")
+        return
+    r = d.loc[regno]
+    top = lambda k: f"上位 {max(1, int(np.ceil(k / tot * 100)))}%"
+    cells = "".join(f'<div style="text-align:center;padding:4px 10px"><div style="font-size:.72rem;color:#8b97a8">{nm_}</div>'
+                    f'<div style="font-weight:700">{int(r[nm_ + "_rk"])}位</div><div style="font-size:.7rem;color:#8b97a8">{r[nm_]:+.2f}</div></div>'
+                    for nm_, _ in RT_GROUPS)
+    st.markdown(f'<div class="card"><h4>レーティング順位(全国の現役 {tot}人中)</h4>'
+                f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:1.6rem;font-weight:800;color:#22d3ee">{int(r.R_rk)}位</span>'
+                f'<span style="font-size:.85rem;color:#a9bddb">総合力 {r.R:+.2f}({top(int(r.R_rk))})</span></div>'
+                f'<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">{cells}</div>'
+                '<p style="font-size:.72rem;color:#8b97a8;margin:6px 0 0">全国24場の全走から計算した強さ(平均0。+1で、おおよそ上位16%)。コース別は、総合力にそのコースの得手不得手を足したもの。'
+                '走数が少ない選手は、実力より低めに出やすい。</p></div>', unsafe_allow_html=True)
+    with st.expander("レーティングと3連対率・1着率の関係(コース別・20%ごと)"):
+        for title, tbl in rating_course_tables(r):
+            st.markdown(f"**{title}**")
+            st.markdown(tbl, unsafe_allow_html=True)
+        st.caption(f"{RT_TABLE['period']}。コースごとに、そのコースを走った選手を、走る前のレーティングで20%ずつ5段階に分けたときの成績。"
+                   "黄色は、この選手が今そのコースを走ったときに入る段階(コース別の強さで判定。当地適性は含めない)。")
+
+
 PT = {1: 10, 2: 8, 3: 6, 4: 4, 5: 2, 6: 1}      # 予選の得点(着順ごと)
 
 
@@ -643,6 +725,7 @@ def racer_panel(regno, key, motor=None):
         return
     st.markdown(f'<div class="card"><h4>{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
                 f'データ: {h.date.min()} 〜 {h.date.max()}(全国 {int(h.fin.notna().sum())}走)</span></h4></div>', unsafe_allow_html=True)
+    rating_card(regno)
     o1, o2 = st.columns(2)
     scope = o1.radio("場", ["全国", "平和島", "多摩川"], horizontal=True, key=f"rp_s_{key}")
     nlast = o2.radio("範囲", ["直近30走", "直近60走", "直近100走", "すべて"], horizontal=True, index=1, key=f"rp_n_{key}")
@@ -988,13 +1071,13 @@ with g2:
 
 _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
 _nm = {int(x.boat): str(x["name"]) for _, x in bb.iterrows()}
-st.markdown(tenkai_card(_t, _reg, _nm), unsafe_allow_html=True)
 st.markdown(kim_rates_card(_reg, _nm), unsafe_allow_html=True)
-# 4分類のカード(差し・捲り・捲り差し)は、横にスワイプして切り替える(スクロールスナップ)
-_slides = "".join(f'<div style="flex:0 0 100%;scroll-snap-align:start;box-sizing:border-box;padding-right:2px">{pair_card(_cfg, _reg, _nm, _t, _pw)}</div>'
-                  for _cfg in PAIRS)
-st.markdown('<div style="font-size:.75rem;color:#8b97a8;margin:6px 0 2px">◀ 横にスワイプで切り替え(差し / 捲り / 捲り差し) ▶</div>'
-            '<div style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;gap:12px;scrollbar-width:thin">'
+# 展開予想と4分類のカード(差し・捲り・捲り差し)は、横にスワイプして切り替える(スクロールスナップ)
+_cards = [tenkai_card(_t, _reg, _nm)] + [pair_card(_cfg, _reg, _nm, _t, _pw) for _cfg in PAIRS]
+_slides = "".join(f'<div style="flex:0 0 100%;scroll-snap-align:start;box-sizing:border-box;padding-right:2px">{c}</div>'
+                  for c in _cards)
+st.markdown('<div style="font-size:.75rem;color:#8b97a8;margin:6px 0 2px">◀ 横にスワイプで切り替え(展開予想 / 差し / 捲り / 捲り差し) ▶</div>'
+            '<div style="display:flex;align-items:flex-start;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;gap:12px;scrollbar-width:thin">'
             + _slides + '</div>', unsafe_allow_html=True)
 st.caption("2×2のマスの数字は、全国の過去のレース(約13万R)で、同じ組み合わせだったときの実績です。モデルの確率にも、この傾向はほぼ織り込まれています(検証済み)。レースを読む目安として使ってください。")
 

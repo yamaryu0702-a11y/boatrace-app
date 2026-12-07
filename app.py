@@ -434,6 +434,97 @@ def kim_rates_card(regs, names):
             + html_table(heads, rows) + '</div>')
 
 
+KIM_TEXT = {"差し": "差し", "まくり": "捲り", "まくり差し": "捲り差し"}
+LOSE_TEXT = {"差し": "差され", "まくり": "捲られ", "まくり差し": "捲り差され"}
+
+
+def _cover(d, need, mx):
+    """確率の高い順に、合計がneedに届くまで(最大mx艇)選ぶ"""
+    out, s = [], 0.0
+    for k, v in sorted(d.items(), key=lambda x: -x[1]):
+        if len(out) >= mx or (s >= need and out):
+            break
+        out.append(k); s += v
+    return out
+
+
+def tenkai_card(t, regs, names):
+    """展開予想と買い方。1着の確率が高い艇ごとに、決まり手(選手の率から)、利を受ける艇、フォーメーションを出す。確率はモデルの3連単"""
+    P = {tuple(int(v) for v in c.split("-")): float(p) for c, p in zip(t.combo, t.prob)}
+    if not P:
+        return ""
+    win = {b: sum(p for c, p in P.items() if c[0] == b) for b in range(1, 7)}
+    g, avg = kim_course_rates(data_stamp())
+
+    def rates(b):
+        reg = regs.get(b, "")
+        if (reg, b) not in g.index:
+            return None
+        x = g.loc[(reg, b)]
+        return {k: (float(x[k]), float(avg.at[b, k])) for k in KIM3}
+
+    r1 = rates(1)
+    blocks, tot_pts, tot_hit = [], 0, 0.0
+    for b in sorted(win, key=lambda k: -win[k]):
+        if win[b] < 8 or len(blocks) >= 4:
+            break
+        w = win[b]
+        c2 = {s: sum(p for c, p in P.items() if c[0] == b and c[1] == s) / w for s in range(1, 7) if s != b}
+        # 展開の説明
+        if b == 1:
+            how = "逃げ"
+            weak = []
+            if r1:
+                for k in KIM3:
+                    v, a = r1[k]
+                    if v >= a * 1.1:
+                        weak.append(f"{LOSE_TEXT[k]}{v * 100:.0f}%(平均{a * 100:.0f})")
+            why = ("1号艇の負け方: " + "・".join(weak) + "。逃げても2着が入れ替わりやすい" if weak else "1号艇の負け方は平均以下。素直な逃げ")
+            ben = "逃げのときは、2・3号艇が2着に来やすい(全国: 2号艇34%・3号艇29%)"
+        else:
+            rb = rates(b)
+            if rb:
+                lift = {k: rb[k][0] / rb[k][1] if rb[k][1] > 0 else 0 for k in KIM3}
+                main = max(KIM3, key=lambda k: rb[k][0])
+                how = KIM_TEXT[main]
+                why = f"{b}号艇の勝ち方({b}コース): " + " / ".join(f"{KIM_TEXT[k]} {rb[k][0] * 100:.1f}%" + ("↑" if lift[k] >= 1.1 else "") for k in KIM3)
+                if r1 and main in r1 and r1[main][0] >= r1[main][1] * 1.1:
+                    why += f"。1号艇も{LOSE_TEXT[main]}やすい({r1[main][0] * 100:.0f}%)"
+            else:
+                main, how, why = None, "—", f"{b}号艇の{b}コースのデータが少ない"
+            if main in ("差し", "まくり差し"):
+                ben = "差し・捲り差しのときは、1号艇が2着に残りやすい(全国: 約5割)"
+            elif main == "まくり":
+                ben = (f"捲りのときは、外隣の{b + 1}号艇が2着に来やすく、1号艇は3着に残りやすい" if b <= 5 else "捲りのときは、1号艇が3着に残りやすい")
+            else:
+                ben = ""
+        # 買い目(フォーメーション)
+        s2 = _cover(c2, 0.60, 3)
+        c3 = {}
+        for (a, s, u), p in P.items():
+            if a == b and s in s2:
+                c3[u] = c3.get(u, 0.0) + p
+        s3 = _cover({k: v / max(sum(c3.values()), 1e-9) for k, v in c3.items()}, 0.70, 4)
+        combos = [(b, s, u) for s in s2 for u in s3 if u != s and u != b]
+        hit = sum(P.get(c, 0.0) for c in combos)
+        tot_pts += len(combos); tot_hit += hit
+        c2txt = " ".join(f"{s}({c2[s] * 100:.0f}%)" for s in sorted(c2, key=lambda k: -c2[k])[:3])
+        blocks.append(
+            f'<div style="border-left:3px solid #22d3ee;padding:4px 10px;margin:6px 0;font-size:.8rem;line-height:1.6">'
+            f'<b>{chip(b)} {names.get(b, "")} の{how}</b>　1着 <b>{w:.0f}%</b><br>'
+            f'<span style="color:#8b97a8">{why}</span><br>'
+            + (f'展開の利: {ben}<br>' if ben else "")
+            + f'2着の候補(モデル): {c2txt}<br>'
+            f'買い目: <b>{b}-{"".join(map(str, sorted(s2)))}-{"".join(map(str, sorted(s3)))}</b>　{len(combos)}点　的中 {hit:.1f}%'
+            + (f'　損益分岐の平均オッズ {len(combos) / hit * 100:.1f}倍' if hit > 0 else "") + '</div>')
+    foot = (f'<p style="font-size:.8rem;margin:8px 0 0">上の展開をすべて買うと: <b>{tot_pts}点</b>　的中 <b>{tot_hit:.1f}%</b>'
+            + (f'　損益分岐の平均オッズ <b>{tot_pts / tot_hit * 100:.1f}倍</b>' if tot_hit > 0 else "") + '</p>'
+            '<div style="font-size:.72rem;color:#8b97a8">1着の確率が8%以上の艇(最大4艇)を、確率の高い順に並べています。決まり手は、その選手がそのコースで最も多く勝っている形です(↑は平均の1.1倍以上)。'
+            '買い目は、2着の候補を確率の合計60%まで、3着の候補を70%まで選んだフォーメーションです。確率はモデルの推定値で、買いの推奨ではありません。'
+            '損益分岐の平均オッズより、実際のオッズが高い目が多い展開ほど、期待値が高くなります。</div>')
+    return '<div class="card"><h4>展開予想と買い方</h4>' + "".join(blocks) + foot + '</div>'
+
+
 def sashi_card(reg1, reg2, name1, name2, model):
     """差され率×差し率の4分類を、2×2のマスで表示する。今のレースのマスを強調"""
     SR = sashi_rates(data_stamp())
@@ -897,6 +988,7 @@ _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
 _c21 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("2-1-"))
 _c12 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("1-2-"))
 _nm = {int(x.boat): str(x["name"]) for _, x in bb.iterrows()}
+st.markdown(tenkai_card(_t, _reg, _nm), unsafe_allow_html=True)
 st.markdown(kim_rates_card(_reg, _nm), unsafe_allow_html=True)
 st.markdown(sashi_card(_reg.get(1, ""), _reg.get(2, ""), _nm.get(1, ""), _nm.get(2, ""), (_pw.get(2, 0.0), _c21, _c12)), unsafe_allow_html=True)
 

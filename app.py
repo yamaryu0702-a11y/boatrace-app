@@ -900,6 +900,21 @@ if qp.get("p"):
     _motor = None
     if _rr.isdigit() and _pb.isdigit():
         _motor = (venue, (bent.get((venue, int(_rr), int(_pb))) or {}).get("motor_no"), date_iso)
+        # 同じレースの選手へ切り替え(◀ 前の艇 / 1〜6号艇 / 次の艇 ▶)
+        _crew = [(b, bent[(venue, int(_rr), b)]) for b in range(1, 7) if (venue, int(_rr), b) in bent and bent[(venue, int(_rr), b)].get("regno")]
+        if len(_crew) >= 2:
+            _href = lambda b, d: f'?d={date_iso}&amp;v={venue}&amp;race={_rr}&amp;p={d["regno"]}&amp;b={b}'
+            _bs = [b for b, _ in _crew]
+            _cur = int(_pb) if int(_pb) in _bs else _bs[0]
+            _i = _bs.index(_cur)
+            _prev, _next = _crew[(_i - 1) % len(_crew)], _crew[(_i + 1) % len(_crew)]
+            _items = "".join(
+                f'<a href="{_href(b, d)}" target="_self" style="text-decoration:none;display:inline-flex;align-items:center;gap:3px;padding:3px 8px;border-radius:8px;'
+                f'border:1px solid {"#22d3ee" if b == _cur else "#232a36"};background:{"rgba(34,211,238,.12)" if b == _cur else "#11151c"};color:#e8edf5;font-size:.8rem">'
+                f'{chip(b)}{d.get("name", "")}</a>' for b, d in _crew)
+            st.markdown(f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 8px">'
+                        f'<a class="rl" href="{_href(*_prev)}" target="_self">◀ 前の艇</a>{_items}'
+                        f'<a class="rl" href="{_href(*_next)}" target="_self">次の艇 ▶</a></div>', unsafe_allow_html=True)
     racer_panel(qp.get("p"), "page", motor=_motor)
     st.stop()
 
@@ -1047,15 +1062,31 @@ for _cb, _pb in zip(_t.combo, _t.prob):
     _p2[int(_a)] = _p2.get(int(_a), 0.0) + float(_pb)
     _p2[int(_b)] = _p2.get(int(_b), 0.0) + float(_pb)
 
-heads = [("艇", True), ("選手", True), ("級", True), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
-rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+def rating_cell(x):
+    """全国のレーティング順位と、この枠(=コース)を走ったときの5段階。上位20%は緑、下位20%は黄色"""
+    try:
+        d, tot = rating_rank(data_stamp())
+    except Exception:  # noqa: BLE001
+        return ("—", "", "")
+    reg = _reg.get(int(x.boat), "")
+    if reg not in d.index:
+        return ("—", "", "")
+    rr, c = d.loc[reg], int(x.boat) - 1
+    bd = int(np.searchsorted(RT_TABLE["cuts"][c], rr[RT_GROUPS[RT_CGROUP[c]][0]], side="right"))
+    stl = "color:#3fb950;font-weight:700" if bd == 4 else ("color:#f0b429;font-weight:700" if bd == 0 else "")
+    return (f"{int(rr.R_rk)}位 / {RT_BANDS[bd]}", "", stl)
+
+
+heads = [("艇", True), ("選手", True), ("級", True), ("レーティング", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
-st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。")
+st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
+           f"　レーティング: 全国の現役選手の中での順位 / この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。")
 
 g1, g2 = st.columns(2)
 with g1:

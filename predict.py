@@ -240,6 +240,19 @@ def build_live(date, venue, bent, brace, E, H, mu, sd, before):
     return L
 
 
+# 6号艇の補正: モデルは6号艇の1着・2着を高めに見積もる(強さに関係なく)。3連単120通りのうち、
+# 6号艇が1着の出目を ×0.742、2着の出目を ×0.843 にしてから、合計1に戻す。
+# 平和島・多摩川 2024-07〜2026-11 の9,793レース(学習に使っていない期間の確率)で決めた値。
+# 前進型の検証で3連単の対数損失 -0.0026(95%区間 -0.0039〜-0.0013)、前半・後半とも改善。
+BOAT6_LOGADJ = (-0.298, -0.171)   # (1着, 2着)
+_B6 = np.exp(BOAT6_LOGADJ[0] * (PERMS[:, 0] == 5) + BOAT6_LOGADJ[1] * (PERMS[:, 1] == 5))
+
+
+def boat6_adjust(p):
+    q = np.asarray(p, float) * _B6
+    return q / q.sum()
+
+
 def predict_venue(L, venue, date):
     pk = pickle.load(open(f"models/v4_{venue}.pkl", "rb"))
     extra = pk["boat_extra"]
@@ -259,6 +272,7 @@ def predict_venue(L, venue, date):
         pkim = np.zeros(len(KIM_NAMES))
         pkim[pk["kimarite_model"].classes_] = pk["kimarite_model"].predict_proba(x)[0]
         p = tri_probs(pkim, w, t3, pk["tables"], pk["bw"], pk["bt"], *pk["gamma"])
+        p = boat6_adjust(p)
         # 表示する1着率・3連対率は、3連単ベース(120通りの合計)にそろえる。艇モデルの値より、1号艇が強いレースで実際に近い(検証済み)
         d = d.copy()
         d["win_prob"] = [float(p[PERMS[:, 0] == i].sum()) for i in range(6)]

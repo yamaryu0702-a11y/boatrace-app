@@ -307,6 +307,7 @@ def rating_rank(stamp):
     d["R"] = s["R"][d.index]
     for nm_, g in RT_GROUPS:
         d[nm_] = s["R"][d.index] + s["Rc"][d.index, g]
+        d["rc_" + nm_] = s["Rc"][d.index, g]          # コース別の得手不得手(総合力との差)
     h = H[H.finish.str.fullmatch(r"0[1-6]", na=False)]
     last, n = h.groupby("regno").date.max(), h.groupby("regno").size()
     cut = (pd.to_datetime(h.date.max()) - pd.Timedelta(days=180)).strftime("%Y-%m-%d")
@@ -347,6 +348,15 @@ def rating_course_tables(r):
     return out
 
 
+def rc_label(v):
+    """コース別の得手不得手の表示。±0.05未満は、ほぼ平均並み"""
+    return f"得意 {v:+.2f}" if v >= 0.05 else (f"苦手 {v:+.2f}" if v <= -0.05 else f"並み {v:+.2f}")
+
+
+def rc_style(v):
+    return "color:#3fb950;font-weight:700" if v >= 0.05 else ("color:#f0b429;font-weight:700" if v <= -0.05 else "color:#8b97a8")
+
+
 def rating_card(regno):
     try:
         d, tot = rating_rank(data_stamp())
@@ -358,13 +368,15 @@ def rating_card(regno):
     r = d.loc[regno]
     top = lambda k: f"上位 {max(1, int(np.ceil(k / tot * 100)))}%"
     cells = "".join(f'<div style="text-align:center;padding:4px 10px"><div style="font-size:.72rem;color:#8b97a8">{nm_}</div>'
-                    f'<div style="font-weight:700">{int(r[nm_ + "_rk"])}位</div><div style="font-size:.7rem;color:#8b97a8">{r[nm_]:+.2f}</div></div>'
+                    f'<div style="font-weight:700">{int(r[nm_ + "_rk"])}位</div><div style="font-size:.7rem;color:#8b97a8">{r[nm_]:+.2f}</div>'
+                    f'<div style="font-size:.72rem;{rc_style(r["rc_" + nm_])}">{rc_label(r["rc_" + nm_])}</div></div>'
                     for nm_, _ in RT_GROUPS)
     st.markdown(f'<div class="card"><h4>レーティング順位(全国の現役 {tot}人中)</h4>'
                 f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:1.6rem;font-weight:800;color:#22d3ee">{int(r.R_rk)}位</span>'
                 f'<span style="font-size:.85rem;color:#a9bddb">総合力 {r.R:+.2f}({top(int(r.R_rk))})</span></div>'
                 f'<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">{cells}</div>'
                 '<p style="font-size:.72rem;color:#8b97a8;margin:6px 0 0">全国24場の全走から計算した強さ(平均0。+1で、おおよそ上位16%)。コース別は、総合力にそのコースの得手不得手を足したもの。'
+                '得意・苦手は、そのコースの得手不得手(総合力との差。緑は得意、黄色は苦手、±0.05未満は並み)。'
                 '走数が少ない選手は、実力より低めに出やすい。</p></div>', unsafe_allow_html=True)
     with st.expander("レーティングと3連対率・1着率の関係(コース別・20%ごと)"):
         for title, tbl in rating_course_tables(r):
@@ -1077,7 +1089,8 @@ def rating_cell(x):
     stl = "color:#3fb950;font-weight:700" if bd == 4 else ("color:#f0b429;font-weight:700" if bd == 0 else "")
     return [(f"{int(rr.R_rk)}位", "", ""),
             (f"{RT_BANDS[bd]}<br><span style=\"font-size:.7rem;color:#8b97a8;font-weight:400\">"
-             f"{val:+.2f}(上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜)</span>", "", stl)]
+             f"{val:+.2f} = 総合 {rr.R:+.2f} / コース <span style=\"{rc_style(rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]])}\">"
+             f"{rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]]:+.2f}</span><br>上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜</span>", "", stl)]
 
 
 heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
@@ -1091,7 +1104,7 @@ st.caption("モーター順位: 今期の全モーターの中での順位です
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
            f"　全国順位: レーティングの総合力での、全国の現役選手の中での順位。"
            "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
-           "下の数字は、この枠での強さ(総合力+そのコースの得手不得手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
+           "下の数字は、この枠での強さ = 総合力 / そのコースの得手不得手(緑は得意、黄色は苦手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
            "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")
 
 g1, g2 = st.columns(2)

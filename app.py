@@ -1067,18 +1067,21 @@ def rating_cell(x):
     try:
         d, tot = rating_rank(data_stamp())
     except Exception:  # noqa: BLE001
-        return ("—", "", "")
+        return [("—", "", "")] * 2
     reg = _reg.get(int(x.boat), "")
     if reg not in d.index:
-        return ("—", "", "")
+        return [("—", "", "")] * 2
     rr, c = d.loc[reg], int(x.boat) - 1
-    bd = int(np.searchsorted(RT_TABLE["cuts"][c], rr[RT_GROUPS[RT_CGROUP[c]][0]], side="right"))
+    val = rr[RT_GROUPS[RT_CGROUP[c]][0]]
+    bd = int(np.searchsorted(RT_TABLE["cuts"][c], val, side="right"))
     stl = "color:#3fb950;font-weight:700" if bd == 4 else ("color:#f0b429;font-weight:700" if bd == 0 else "")
-    return (f"{int(rr.R_rk)}位 / {RT_BANDS[bd]}", "", stl)
+    return [(f"{int(rr.R_rk)}位", "", ""),
+            (f"{RT_BANDS[bd]}<br><span style=\"font-size:.7rem;color:#8b97a8;font-weight:400\">"
+             f"{val:+.2f}(上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜)</span>", "", stl)]
 
 
-heads = [("艇", True), ("選手", True), ("級", True), ("レーティング", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
-rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
@@ -1086,7 +1089,10 @@ st.markdown(html_table(heads, rows), unsafe_allow_html=True)
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
-           f"　レーティング: 全国の現役選手の中での順位 / この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。")
+           f"　全国順位: レーティングの総合力での、全国の現役選手の中での順位。"
+           "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
+           "下の数字は、この枠での強さ(総合力+そのコースの得手不得手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
+           "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")
 
 g1, g2 = st.columns(2)
 with g1:

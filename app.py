@@ -354,32 +354,28 @@ def kim_table(stamp):
     return K.drop_duplicates(["date", "venue", "race"])
 
 
-# 1号艇の差され率 × 2号艇の差し率(全国の決まり手から。20走分の全体平均で平滑化)。高/低の境は、全国のレースでの中央値
-SASHI_PRIOR = (0.1253, 0.0846)
-SASHI_CUT = (0.1141, 0.0806)
-# 全国133,711R(2021年以降)の実績: 差し決着, 2号艇1着, 2-1, 1-2 (%)、ひとこと
-SASHI_GROUPS = {
-    (True, True): (18.5, 21.6, 10.0, 18.2, "2号艇の差しが最も決まりやすい"),
-    (True, False): (13.4, 12.9, 5.4, 14.3, "1号艇は弱めだが、2号艇は差せない。3号艇より外が勝ちやすい"),
-    (False, False): (7.4, 7.4, 3.4, 19.2, "1号艇が最も堅い"),
-    (False, True): (10.4, 11.7, 6.1, 25.6, "1号艇が逃げても、2号艇が2着に残りやすい(1-2が最多)"),
-}
-
-
-@st.cache_data(max_entries=1, show_spinner=False)
-def sashi_rates(stamp):
-    """選手ごとの、1コースでの差され率と、2コースでの差し率(全国)"""
-    K = kim_table(stamp)
-    h = H[["date", "venue", "race", "regno", "course", "finish"]].copy()
-    h["race"] = pd.to_numeric(h.race, errors="coerce")
-    h = h.merge(K, on=["date", "venue", "race"], how="inner")
-    h = h[h.kimarite.isin(["逃げ", "差し", "まくり", "まくり差し", "抜き", "恵まれ"])]
-    win, sashi = h.finish == "01", h.kimarite == "差し"
-    c1, c2 = h.course.astype(str).str.strip() == "1", h.course.astype(str).str.strip() == "2"
-    g = pd.DataFrame({"regno": h.regno, "n1": c1, "s1": c1 & ~win & sashi, "n2": c2, "a2": c2 & win & sashi}).groupby("regno").sum()
-    g["sasare"] = (g.s1 + 20 * SASHI_PRIOR[0]) / (g.n1 + 20)
-    g["sashi"] = (g.a2 + 20 * SASHI_PRIOR[1]) / (g.n2 + 20)
-    return g
+# 1号艇の負け方 × 攻める艇の勝ち方 の4分類(全国の決まり手から。そのコースの全体平均で20走分平滑化)。高/低の境は、全国のレースでの中央値
+# 実績は全国133,711R(2021年以降)。cols: マスに出す数字の名前、groups: (1号艇が高か, 攻め側が高か) → (数字..., ひとこと)
+PAIRS = [
+    {"kim": "差し", "b": 2, "cut": (0.1141, 0.0806), "mx": (0.25, 0.20),
+     "cols": ["差し決着", "2号艇1着", "2-1", "1-2"], "combos": ["2-1", "1-2"],
+     "groups": {(True, True): (18.5, 21.6, 10.0, 18.2, "2号艇の差しが最も決まりやすい"),
+                (True, False): (13.4, 12.9, 5.4, 14.3, "1号艇は弱めだが、2号艇は差せない。3号艇より外が勝ちやすい"),
+                (False, False): (7.4, 7.4, 3.4, 19.2, "1号艇が最も堅い"),
+                (False, True): (10.4, 11.7, 6.1, 25.6, "1号艇が逃げても、2号艇が2着に残りやすい(1-2が最多)")}},
+    {"kim": "まくり", "b": 3, "cut": (0.1420, 0.0447), "mx": (0.35, 0.12),
+     "cols": ["捲り決着", "3号艇1着", "3-1", "3-4", "1-3"], "combos": ["3-1", "3-4", "1-3"],
+     "groups": {(True, True): (20.0, 18.3, 6.6, 3.8, 15.2, "3号艇の捲りが最も決まりやすい"),
+                (True, False): (18.1, 12.0, 4.4, 2.3, 13.0, "1号艇は捲られやすいが、3号艇は捲れない。2号艇や4号艇の捲りに注意"),
+                (False, False): (9.6, 7.7, 3.9, 1.3, 17.5, "1号艇が最も堅い"),
+                (False, True): (10.9, 11.7, 5.6, 2.1, 20.4, "1号艇が逃げても、3号艇が2着に来やすい(1-3が最多)")}},
+    {"kim": "まくり差し", "b": 4, "cut": (0.1132, 0.0232), "mx": (0.25, 0.08),
+     "cols": ["捲り差し決着", "4号艇1着", "4-1", "4-5", "1-4"], "combos": ["4-1", "4-5", "1-4"],
+     "groups": {(True, True): (13.4, 13.3, 4.2, 2.9, 11.2, "4号艇の捲り差しが最も決まりやすい(4-1が多い)"),
+                (True, False): (12.9, 9.0, 2.7, 2.2, 8.4, "1号艇は弱めだが、4号艇は捲り差せない"),
+                (False, False): (10.0, 7.7, 2.6, 1.8, 10.4, "1号艇が堅い"),
+                (False, True): (10.2, 10.6, 3.5, 2.5, 13.4, "1号艇が逃げても、4号艇が2着に来やすい(1-4が最多)")}},
+]
 
 
 KIM3 = ("差し", "まくり", "まくり差し")
@@ -525,38 +521,44 @@ def tenkai_card(t, regs, names):
     return '<div class="card"><h4>展開予想と買い方</h4>' + "".join(blocks) + foot + '</div>'
 
 
-def sashi_card(reg1, reg2, name1, name2, model):
-    """差され率×差し率の4分類を、2×2のマスで表示する。今のレースのマスを強調"""
-    SR = sashi_rates(data_stamp())
-    if reg1 not in SR.index or reg2 not in SR.index:
-        return '<div class="card"><h4>1号艇の差され率 × 2号艇の差し率</h4><p style="font-size:.8rem">選手のデータがありません</p></div>'
-    s, a = float(SR.at[reg1, "sasare"]), float(SR.at[reg2, "sashi"])
-    hs, ha = s >= SASHI_CUT[0], a >= SASHI_CUT[1]
+def pair_card(cfg, regs, names, t, pw):
+    """1号艇の負け方×攻める艇の勝ち方の4分類を、2×2のマスで表示する。今のレースのマスを強調"""
+    kim, b = cfg["kim"], cfg["b"]
+    lose, wint = LOSE_TEXT[kim] + "率", KIM_TEXT[kim] + "率"
+    title = f"1号艇の{lose} × {b}号艇の{wint}"
+    g, _ = kim_course_rates(data_stamp())
+    r1, rb = regs.get(1, ""), regs.get(b, "")
+    if (r1, 1) not in g.index or (rb, b) not in g.index:
+        return f'<div class="card"><h4>{title}</h4><p style="font-size:.8rem">選手のデータがありません</p></div>'
+    s, a = float(g.at[(r1, 1), kim]), float(g.at[(rb, b), kim])
+    cut, mx = cfg["cut"], cfg["mx"]
+    hs, ha = s >= cut[0], a >= cut[1]
 
     def cell(k):
-        d1, w2, t21, t12, msg = SASHI_GROUPS[k]
+        *vals, msg = cfg["groups"][k]
         on = k == (hs, ha)
         sty = ("border:2px solid #22d3ee;background:rgba(34,211,238,.14);" if on else "border:1px solid rgba(139,151,168,.35);opacity:.6;")
-        lab = f'差され率 {"高" if k[0] else "低"} × 差し率 {"高" if k[1] else "低"}'
+        lab = f'{lose} {"高" if k[0] else "低"} × {wint} {"高" if k[1] else "低"}'
+        nums = "　".join(f"{c} <b>{v}%</b>" for c, v in zip(cfg["cols"], vals))
         return (f'<div style="{sty}border-radius:8px;padding:8px 10px;font-size:.78rem;line-height:1.5">'
-                f'<b>{"▶ このレース　" if on else ""}{lab}</b><br>{msg}<br>'
-                f'差し決着 <b>{d1}%</b>　2号艇1着 <b>{w2}%</b><br>2-1 <b>{t21}%</b>　1-2 <b>{t12}%</b></div>')
+                f'<b>{"▶ このレース　" if on else ""}{lab}</b><br>{msg}<br>{nums}</div>')
 
-    bar = lambda v, cut, mx: (f'<span style="display:inline-block;width:90px;height:8px;background:rgba(139,151,168,.25);border-radius:4px;position:relative;vertical-align:middle">'
-                              f'<span style="position:absolute;left:0;top:0;height:8px;width:{min(v / mx, 1) * 100:.0f}%;background:#22d3ee;border-radius:4px"></span>'
-                              f'<span style="position:absolute;left:{cut / mx * 100:.0f}%;top:-3px;height:14px;border-left:2px solid #f0b429"></span></span>')
-    head = (f'<p style="font-size:.8rem;margin:0 0 6px">1号艇 {name1} の差され率 <b>{s * 100:.1f}%</b> {bar(s, SASHI_CUT[0], 0.25)}'
-            f'　(境 {SASHI_CUT[0] * 100:.1f}%)<br>2号艇 {name2} の差し率 <b>{a * 100:.1f}%</b> {bar(a, SASHI_CUT[1], 0.20)}'
-            f'　(境 {SASHI_CUT[1] * 100:.1f}%)</p>')
+    bar = lambda v, c, m: (f'<span style="display:inline-block;width:90px;height:8px;background:rgba(139,151,168,.25);border-radius:4px;position:relative;vertical-align:middle">'
+                           f'<span style="position:absolute;left:0;top:0;height:8px;width:{min(v / m, 1) * 100:.0f}%;background:#22d3ee;border-radius:4px"></span>'
+                           f'<span style="position:absolute;left:{c / m * 100:.0f}%;top:-3px;height:14px;border-left:2px solid #f0b429"></span></span>')
+    head = (f'<p style="font-size:.8rem;margin:0 0 6px">1号艇 {names.get(1, "")} の{lose} <b>{s * 100:.1f}%</b> {bar(s, cut[0], mx[0])}'
+            f'　(境 {cut[0] * 100:.1f}%)<br>{b}号艇 {names.get(b, "")} の{wint} <b>{a * 100:.1f}%</b> {bar(a, cut[1], mx[1])}'
+            f'　(境 {cut[1] * 100:.1f}%)</p>')
+    lb = lambda x: f'<div style="font-size:.72rem;color:#8b97a8;text-align:center">{x}</div>'
+    lv = lambda x: f'<div style="font-size:.72rem;color:#8b97a8;writing-mode:vertical-rl;text-align:center">{x}</div>'
     grid = ('<div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:stretch">'
-            '<div></div><div style="font-size:.72rem;color:#8b97a8;text-align:center">2号艇の差し率 低</div><div style="font-size:.72rem;color:#8b97a8;text-align:center">2号艇の差し率 高</div>'
-            f'<div style="font-size:.72rem;color:#8b97a8;writing-mode:vertical-rl;text-align:center">差され率 高</div>{cell((True, False))}{cell((True, True))}'
-            f'<div style="font-size:.72rem;color:#8b97a8;writing-mode:vertical-rl;text-align:center">差され率 低</div>{cell((False, False))}{cell((False, True))}</div>')
-    w2, t21, t12 = model
-    foot = (f'<p style="font-size:.78rem;margin:8px 0 0">このレースのモデルの確率: 2号艇1着 <b>{w2:.1f}%</b>　2-1 <b>{t21:.1f}%</b>　1-2 <b>{t12:.1f}%</b></p>'
-            '<div style="font-size:.72rem;color:#8b97a8">マスの数字は、全国の過去のレース(約13万R)で、同じ組み合わせだったときの実績です。'
-            'モデルの確率にも、この傾向はほぼ織り込まれています(検証済み)。レースを読む目安として使ってください。</div>')
-    return f'<div class="card"><h4>1号艇の差され率 × 2号艇の差し率</h4>{head}{grid}{foot}</div>'
+            f'<div></div>{lb(f"{b}号艇の{wint} 低")}{lb(f"{b}号艇の{wint} 高")}'
+            f'{lv(f"{lose} 高")}{cell((True, False))}{cell((True, True))}'
+            f'{lv(f"{lose} 低")}{cell((False, False))}{cell((False, True))}</div>')
+    cp = {c: sum(float(p) for cb, p in zip(t.combo, t.prob) if cb.startswith(c + "-")) for c in cfg["combos"]}
+    foot = (f'<p style="font-size:.78rem;margin:8px 0 0">このレースのモデルの確率: {b}号艇1着 <b>{pw.get(b, 0.0):.1f}%</b>　'
+            + "　".join(f"{c} <b>{v:.1f}%</b>" for c, v in cp.items()) + '</p>')
+    return f'<div class="card"><h4>{title}</h4>{head}{grid}{foot}</div>'
 
 
 @st.cache_data(max_entries=1, show_spinner=False)
@@ -985,12 +987,16 @@ with g2:
                 + "</div>", unsafe_allow_html=True)
 
 _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
-_c21 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("2-1-"))
-_c12 = sum(float(p) for c, p in zip(_t.combo, _t.prob) if c.startswith("1-2-"))
 _nm = {int(x.boat): str(x["name"]) for _, x in bb.iterrows()}
 st.markdown(tenkai_card(_t, _reg, _nm), unsafe_allow_html=True)
 st.markdown(kim_rates_card(_reg, _nm), unsafe_allow_html=True)
-st.markdown(sashi_card(_reg.get(1, ""), _reg.get(2, ""), _nm.get(1, ""), _nm.get(2, ""), (_pw.get(2, 0.0), _c21, _c12)), unsafe_allow_html=True)
+# 4分類のカード(差し・捲り・捲り差し)は、横にスワイプして切り替える(スクロールスナップ)
+_slides = "".join(f'<div style="flex:0 0 100%;scroll-snap-align:start;box-sizing:border-box;padding-right:2px">{pair_card(_cfg, _reg, _nm, _t, _pw)}</div>'
+                  for _cfg in PAIRS)
+st.markdown('<div style="font-size:.75rem;color:#8b97a8;margin:6px 0 2px">◀ 横にスワイプで切り替え(差し / 捲り / 捲り差し) ▶</div>'
+            '<div style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;gap:12px;scrollbar-width:thin">'
+            + _slides + '</div>', unsafe_allow_html=True)
+st.caption("2×2のマスの数字は、全国の過去のレース(約13万R)で、同じ組み合わせだったときの実績です。モデルの確率にも、この傾向はほぼ織り込まれています(検証済み)。レースを読む目安として使ってください。")
 
 st.markdown("**買い目の確率を見る(直接入力・フォーメーション・ボックス)**")
 st.caption("買い目は最大3セットまで。セットごとに、入力のしかたを選べます。確率はモデルの推定値です。")

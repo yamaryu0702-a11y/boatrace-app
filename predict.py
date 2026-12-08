@@ -173,6 +173,16 @@ def get_before(venue, ymd, races):
             boats, w = bi.parse(bi.fetch_html(venue, ymd, r))
             if w:
                 WEATHER[(venue, int(r))] = w
+            if venue == "05" and boats:   # 多摩川は、オリジナル展示(一周・直線)も取る。取れなければ展示タイムだけ
+                try:
+                    import original
+                    ori = {o["boat"]: o for o in original.parse_tamagawa(original.fetch_html("05", int(r), ymd))}
+                    for b in boats:
+                        o = ori.get(int(b["boat"]))
+                        if o:
+                            b["lap_time"], b["straight_time"] = o["lap_time"], o["straight_time"]
+                except Exception:
+                    pass
             return r, boats
         except Exception:
             return r, []
@@ -212,7 +222,11 @@ def build_live(date, venue, bent, brace, E, H, mu, sd, before):
             ex[(r, b["boat"])] = b.get("exhibit_time", np.nan)
     L["exhibit_time"] = [ex.get((r, b), np.nan) if ex.get((r, b), "") != "" else np.nan for r, b in zip(L.race, L.boat)]
     L["exhibit_time"] = pd.to_numeric(L.exhibit_time, errors="coerce")
-    fm = history_form(H, L.regno.tolist(), L.boat.tolist())
+    for c in ORI_COLS:   # 多摩川のオリジナル展示(取れたときだけ)
+        v = {(r, b["boat"]): b.get(c, np.nan) for r, boats in before.items() for b in boats}
+        L[c] = pd.to_numeric(pd.Series([v.get((r, b), np.nan) for r, b in zip(L.race, L.boat)], index=L.index).replace("", np.nan), errors="coerce")
+    L = ori_features(L)
+    fm =history_form(H, L.regno.tolist(), L.boat.tolist())
     for c in ("f10_avg", "f20_st", "c_win_all"):
         L[c] = [fm[(a, b)][c] for a, b in zip(L.regno, L.boat)]
     L["mo60"], L["mx60"] = motor_scores(E, L, date, venue)
@@ -253,6 +267,79 @@ def boat6_adjust(p):
     return q / q.sum()
 
 
+# 多摩川のオリジナル展示(一周・直線)の補正。各艇のタイムを「レース平均との差 − 枠のいつもの差 − 本人のいつもの差」にして、
+# 速い艇ほど1着・2着・3着の出目を上げる。本人のいつもの差 = 直近30走の(枠補正後の)差の合計 / (走数+10)。
+# 多摩川 2023-11〜2026-12 の5,048レースで決めた値。前進型の検証で3連単の対数損失 -0.0093(95%区間 -0.0135〜-0.0049)、前半・後半とも改善。
+ORI_OFF = {"lap_time": {1: -0.3467, 2: -0.0691, 3: 0.06, 4: 0.1001, 5: 0.125, 6: 0.1305},
+           "straight_time": {1: -0.0938, 2: -0.0139, 3: 0.0181, 4: 0.0283, 5: 0.0305, 6: 0.0306}}
+ORI_SD = {"lap_time": 0.2975, "straight_time": 0.0932}
+ORI_THETA = np.array([-0.1421, -0.0726, -0.1018, -0.0632, -0.0863, -0.0465])   # (1着, 2着, 3着) × (一周, 直線)
+ORI_COLS = ("lap_time", "straight_time")
+ORI_HIST = Path("data/original/original05_hist.csv.gz")
+_ORI = {}
+
+
+def ori_history():
+    """過去のオリジナル展示(多摩川)。まとめファイル + それ以降の日ごとのファイル。選手ごとに、枠補正後の差を時系列で持つ"""
+    files = sorted(Path("data/original").glob("original05_2*.csv"))
+    key = (ORI_HIST.stat().st_mtime if ORI_HIST.exists() else 0, len(files), files[-1].stat().st_mtime if files else 0)
+    if _ORI.get("key") == key:
+        return _ORI["by"]
+    frames = []
+    if ORI_HIST.exists():
+        frames.append(pd.read_csv(ORI_HIST, dtype={"regno": str, "date": str}))
+    last = frames[0].date.max() if frames else ""
+    for f in files:
+        if f.stem[-8:] >= last.replace("-", ""):
+            frames.append(pd.read_csv(f, dtype={"regno": str, "date": str}, encoding="utf-8-sig")[["date", "race", "boat", "regno"] + list(ORI_COLS)])
+    if not frames:
+        _ORI.update(key=key, by={})
+        return {}
+    O = pd.concat(frames).dropna(subset=list(ORI_COLS)).drop_duplicates(["date", "race", "boat"], keep="last")
+    O = O[O.groupby(["date", "race"]).boat.transform("size") >= 5].sort_values(["date", "race", "boat"])
+    for c in ORI_COLS:
+        O[c] = O[c] - O.groupby(["date", "race"])[c].transform("mean") - O.boat.map(ORI_OFF[c])
+    by = {reg: (g.date.to_numpy(), g.race.to_numpy(int), g[list(ORI_COLS)].to_numpy(float)) for reg, g in O.groupby("regno")}
+    _ORI.update(key=key, by=by)
+    return by
+
+
+def ori_features(L):
+    """L に ori_lap / ori_str(秒。本人・枠のいつもとの差。マイナスが速い)を付ける。一周・直線が5艇以上そろったレースだけ"""
+    L["ori_lap"], L["ori_str"] = np.nan, np.nan
+    if "lap_time" not in L.columns or L.lap_time.notna().sum() == 0:
+        return L
+    try:
+        by = ori_history()
+    except Exception:
+        by = {}
+    for race, d in L.groupby("race"):
+        d = d[d.lap_time.notna() & d.straight_time.notna()]
+        if len(d) < 5:
+            continue
+        for i, r in d.iterrows():
+            dev = [r[c] - d[c].mean() - ORI_OFF[c][int(r.boat)] for c in ORI_COLS]
+            h = by.get(str(r.regno))
+            base = [0.0, 0.0]
+            if h is not None:
+                ok = (h[0] < r.date) | ((h[0] == r.date) & (h[1] < int(race)))
+                v = h[2][ok][-30:]
+                base = list(v.sum(0) / (len(v) + 10))
+            L.loc[i, "ori_lap"], L.loc[i, "ori_str"] = dev[0] - base[0], dev[1] - base[1]
+    return L
+
+
+def ori_adjust(p, d):
+    """d: 1レース6艇(枠順)。ori_lap/ori_str が5艇以上あれば、3連単の確率を補正する"""
+    if "ori_lap" not in d.columns or d.ori_lap.notna().sum() < 5:
+        return p
+    x = np.stack([d.ori_lap.fillna(0).to_numpy(float) / ORI_SD["lap_time"],
+                  d.ori_str.fillna(0).to_numpy(float) / ORI_SD["straight_time"]], axis=1)   # 6×2
+    a = np.concatenate([x[PERMS[:, k]] for k in range(3)], axis=1) @ ORI_THETA
+    q = np.asarray(p, float) * np.exp(a - a.max())
+    return q / q.sum()
+
+
 def predict_venue(L, venue, date):
     pk = pickle.load(open(f"models/v4_{venue}.pkl", "rb"))
     extra = pk["boat_extra"]
@@ -273,6 +360,8 @@ def predict_venue(L, venue, date):
         pkim[pk["kimarite_model"].classes_] = pk["kimarite_model"].predict_proba(x)[0]
         p = tri_probs(pkim, w, t3, pk["tables"], pk["bw"], pk["bt"], *pk["gamma"])
         p = boat6_adjust(p)
+        if venue == "05":
+            p = ori_adjust(p, d)
         # 表示する1着率・3連対率は、3連単ベース(120通りの合計)にそろえる。艇モデルの値より、1号艇が強いレースで実際に近い(検証済み)
         d = d.copy()
         d["win_prob"] = [float(p[PERMS[:, 0] == i].sum()) for i in range(6)]
@@ -391,7 +480,11 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
         APP["boats"].append({"rid": rid, "venue": venue, "race": int(race), "boat": int(r.boat), "regno": str(r.regno), "name": r["name"], "class": r["class"],
                              "win": round(r.win_prob * 100, 1), "top3": round(r.top3_prob * 100, 1),
                              "f20_st": None if pd.isna(r.get("f20_st")) else round(float(r.f20_st), 3),
-                             "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r)})
+                             "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r),
+                             "lap": None if pd.isna(r.get("lap_time", np.nan)) else float(r.lap_time),
+                             "straight": None if pd.isna(r.get("straight_time", np.nan)) else float(r.straight_time),
+                             "ori_lap": None if pd.isna(r.get("ori_lap", np.nan)) else round(float(r.ori_lap), 3),
+                             "ori_str": None if pd.isna(r.get("ori_str", np.nan)) else round(float(r.ori_str), 3)})
     # 各艇が1着のとき、2着がどの艇になるかの確率(%)
     for a in range(6):
         pa = float(p[PERMS[:, 0] == a].sum())

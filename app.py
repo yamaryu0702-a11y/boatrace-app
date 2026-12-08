@@ -956,7 +956,9 @@ if ss.get("race") is None:
             st.success(f"{n}/{tot} レースで展示タイムを取り込みました。")
         st.rerun() if n else None
     n_ex = int(B.groupby("race").exhibit.apply(lambda s: s.notna().all()).sum())
-    b2.caption(f"展示タイム入りのレース: {n_ex}/{len(races)}　／　モデルの学習: {trained} まで")
+    n_ori = int(B.groupby("race").ori_lap.apply(lambda s: s.notna().sum() >= 5).sum()) if venue == "05" and "ori_lap" in B.columns else None
+    b2.caption(f"展示タイム入りのレース: {n_ex}/{len(races)}" + ("" if n_ori is None else f"　／　オリジナル展示入り: {n_ori}/{len(races)}")
+               + f"　／　モデルの学習: {trained} まで")
     MXW = B.groupby("race").win.max()
     heads = [("R", True), ("締切", False), ("型(本命の1着%)", False), ("1号艇の1着(%)", False), ("逃げ(%)", False), ("差し(%)", False), ("まくり(%)", False),
              ("まくり差し(%)", False), ("万舟(%)", False), ("逃げやすいスリット(%)", False), ("潮", True), ("潮の判定", True), ("目印", False), ("本命の3連単", False), ("確率(%)", False)]
@@ -1093,12 +1095,36 @@ def rating_cell(x):
              f"{rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]]:+.2f}</span><br>上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜</span>", "", stl)]
 
 
-heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+_ORI_ON = venue == "05"
+
+
+def ori_cell(x):
+    """多摩川のオリジナル展示: 一周+直線の、本人・枠のいつもとの差(秒)。-0.25以下は緑(速い)、+0.25以上は黄色(遅い)"""
+    lap, stt = x.get("lap"), x.get("straight")
+    if lap is None or pd.isna(lap):
+        return ("—", "", "")
+    sub = f'<br><span style="font-size:.7rem;color:#8b97a8;font-weight:400">一周 {lap:.2f} / 直線 {stt:.2f}'
+    ol, os_ = x.get("ori_lap"), x.get("ori_str")
+    if ol is None or pd.isna(ol):
+        return (f"—{sub}</span>", "", "")
+    v = ol + os_
+    lab, stl = ("速い", "color:#3fb950;font-weight:700") if v <= -0.25 else (("遅い", "color:#f0b429;font-weight:700") if v >= 0.25 else ("普通", ""))
+    return (f"{lab} {v:+.2f}秒{sub}<br>(一周 {ol:+.2f} / 直線 {os_:+.2f})</span>", "", stl)
+
+
+heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False)] \
+    + ([("一周+直線(いつもとの差)", False)] if _ORI_ON else []) + [("モーター2連率(%)", False), ("モーター順位", False)]
 rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
-         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
+         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", "")]
+        + ([ori_cell(x)] if _ORI_ON else []) + [(num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
+if _ORI_ON:
+    st.caption("一周+直線(いつもとの差): 多摩川の公式サイトのオリジナル展示(展示航走の一周・直線のタイム)を、レースの平均との差にし、"
+               "さらに「この枠のいつもの差」(1号艇は一周が約0.35秒速く出るなど)と「本人の直近30走のいつもの差」を引いた値です。マイナスが速い。"
+               "-0.25秒以下を「速い」(緑)、+0.25秒以上を「遅い」(黄色)としています。速い艇ほど1着・2着・3着の確率を上げる補正を、予想に入れています"
+               "(過去3年の検証で、3連単の当たりやすさが改善)。展示タイムの取り込みボタンで、一緒に取り込みます。まだ出ていないときは「—」です。")
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"

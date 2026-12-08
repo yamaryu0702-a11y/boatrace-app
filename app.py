@@ -725,6 +725,9 @@ def _stat_row(label, x):
             (f"{f.mean():.2f}", "", ""), (num(x.st.mean(), "{:.3f}"), "", "")]
 
 
+SHOW_PHOTO = True   # 選手ページの写真。外すときは False にする
+
+
 def racer_panel(regno, key, motor=None):
     """motor: (場コード, モーター番号, 日付) 。このレースで乗るモーターとの相性を出すとき"""
     h = racer_rows(regno, data_stamp())
@@ -735,7 +738,10 @@ def racer_panel(regno, key, motor=None):
     if h.empty:
         st.info(f"{nm or regno} の出走データがありません。")
         return
-    st.markdown(f'<div class="card"><h4>{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
+    # 選手の写真(公式サイトの画像を直接読み込む。保存はしない。読み込めないときは非表示)
+    photo = (f'<img src="https://www.boatrace.jp/racerphoto/{regno}.jpg" alt="" onerror="this.style.display=\'none\'" '
+             f'style="width:80px;height:auto;border-radius:6px;flex:0 0 auto">') if SHOW_PHOTO and str(regno).isdigit() else ""
+    st.markdown(f'<div class="card" style="display:flex;gap:12px;align-items:center">{photo}<h4 style="margin:0">{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
                 f'データ: {h.date.min()} 〜 {h.date.max()}(全国 {int(h.fin.notna().sum())}走)</span></h4></div>', unsafe_allow_html=True)
     rating_card(regno)
     o1, o2 = st.columns(2)

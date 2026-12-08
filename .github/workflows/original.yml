@@ -18,7 +18,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: 平和島の展示航走データを取得
-        run: python original.py
+        run: python original.py || echo "平和島は取得できず"
+      - name: 多摩川の展示航走データを取得(今日と、取りこぼした直近7日)
+        run: python original.py --venue 05 --backfill $(TZ=Asia/Tokyo date -d '7 days ago' +%F) $(TZ=Asia/Tokyo date +%F) && python original.py --venue 05
       - name: 変更があればコミット
         run: |
           git config user.name "github-actions"
@@ -29,4 +31,3 @@ jobs:
             git pull --rebase
             git push
           fi
- 

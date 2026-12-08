@@ -320,8 +320,17 @@ def rating_rank(stamp):
 
 
 # 点数(0〜100)の7段階。(下限, 表示, 色)
-TIERS = [(97, "S+", "#ffd700"), (90, "S", "#e6b422"), (75, "A", "#ff69b4"), (55, "B", "#ff4d4d"),
-         (35, "C", "#ff9f1a"), (15, "D", "#f5d90a"), (-1, "E", "#3fb950")]
+TIERS = [(97, "S+", "#ffd700"), (90, "S", "#ffc61a"), (75, "A", "#ff5fa8"), (55, "B", "#ff4040"),
+         (35, "C", "#ff9a1f"), (15, "D", "#f7dc2a"), (-1, "E", "#8fd14f")]
+# 能力ランク風のグラデーション(上が明るく、下が濃い)。S+ は虹色
+TIER_BG = {"S+": "linear-gradient(90deg,#ff4b4b,#ffa53b,#ffe53b,#4cd964,#3bc9ff,#5b6cff,#c55bff)",
+           "S": "linear-gradient(180deg,#fff27a,#ffc61a 55%,#e89a00)",
+           "A": "linear-gradient(180deg,#ffb3d6,#ff5fa8 55%,#e0307f)",
+           "B": "linear-gradient(180deg,#ff9a9a,#ff4040 55%,#c81e1e)",
+           "C": "linear-gradient(180deg,#ffd08a,#ff9a1f 55%,#e07000)",
+           "D": "linear-gradient(180deg,#fff7a8,#f7dc2a 55%,#d4b400)",
+           "E": "linear-gradient(180deg,#d4f5a8,#8fd14f 55%,#5aa52a)"}
+_OUTLINE = "-1px -1px 0 #222,1px -1px 0 #222,-1px 1px 0 #222,1px 1px 0 #222,0 2px 2px rgba(0,0,0,.5)"
 
 
 def tier(sc):
@@ -329,11 +338,11 @@ def tier(sc):
 
 
 def tier_badge(sc, big=False):
-    lab, col = tier(sc)
-    glow = ";box-shadow:0 0 6px #ffd700" if lab == "S+" else ""
-    fs = "1.1rem" if big else ".75rem"
-    return (f'<span style="display:inline-block;min-width:1.9em;text-align:center;padding:0 5px;border-radius:5px;font-weight:800;'
-            f'font-size:{fs};background:{col};color:#111{glow}">{lab}</span>')
+    lab, _ = tier(sc)
+    glow = ";box-shadow:0 0 8px rgba(255,255,255,.7)" if lab == "S+" else ""
+    fs = "1.15rem" if big else ".8rem"
+    return (f'<span style="display:inline-block;min-width:1.9em;text-align:center;padding:0 6px;border-radius:6px;border:1.5px solid #222;'
+            f'font-weight:900;font-style:italic;font-size:{fs};background:{TIER_BG[lab]};color:#fff;text-shadow:{_OUTLINE}{glow}">{lab}</span>')
 
 
 # レーティング(走る前・コース別の得手不得手と当地適性込み)と成績の関係。全国、2026-01-01〜2026-11-18、292,716走。
@@ -817,7 +826,9 @@ def radar_svg(vals, size=260):
     n = len(HEX_ITEMS)
     ang = [-math.pi / 2 + 2 * math.pi * i / n for i in range(n)]
     pt = lambda r, a: (cx + r * math.cos(a), cy + r * math.sin(a))
-    parts = []
+    parts = ['<defs><linearGradient id="rainbow" x1="0" x2="1" y1="0" y2="0">'
+             + "".join(f'<stop offset="{i / 6:.3f}" stop-color="{c}"/>' for i, c in enumerate(
+                 ["#ff4b4b", "#ffa53b", "#ffe53b", "#4cd964", "#3bc9ff", "#5b6cff", "#c55bff"])) + '</linearGradient></defs>']
     for f in (0.25, 0.5, 0.75, 1.0):
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(R * f, a) for a in ang))
         parts.append(f'<polygon points="{pts}" fill="none" stroke="#3a4658" stroke-width="{1.2 if f == 1 else .7}"/>')
@@ -832,7 +843,8 @@ def radar_svg(vals, size=260):
         lab, colr = tier(x_)
         txt = "—" if pd.isna(vals.get(k)) else f"{x_:.1f}"
         parts.append(f'<text x="{lx:.1f}" y="{ly - 4:.1f}" text-anchor="middle" font-size="11" fill="#c9d4e5">{k}</text>'
-                     f'<text x="{lx:.1f}" y="{ly + 10:.1f}" text-anchor="middle" font-size="11" font-weight="700" fill="{colr}">{lab} {txt}</text>')
+                     f'<text x="{lx:.1f}" y="{ly + 11:.1f}" text-anchor="middle" font-size="12" font-weight="900" font-style="italic" '
+                     f'fill="{"url(#rainbow)" if lab == "S+" else colr}" stroke="#111" stroke-width="2.4" paint-order="stroke">{lab} {txt}</text>')
     return (f'<svg viewBox="-40 -6 {size + 80} {size + 12}" style="width:100%;max-width:{size + 80}px;display:block;margin:auto">'
             f'{"".join(parts)}</svg>')
 
@@ -1235,13 +1247,11 @@ def rating_cell(x):
     if reg not in d.index:
         return [("—", "", "")] * 2
     rr, c = d.loc[reg], int(x.boat) - 1
-    val = rr[RT_GROUPS[RT_CGROUP[c]][0]]
-    bd = int(np.searchsorted(RT_TABLE["cuts"][c], val, side="right"))
-    stl = "color:#3fb950;font-weight:700" if bd == 4 else ("color:#f0b429;font-weight:700" if bd == 0 else "")
+    g = RT_GROUPS[RT_CGROUP[c]][0]
+    rc = rr["rc_" + g]
     return [(f"{tier_badge(rr.R_sc)} <b>{rr.R_sc:.1f}点</b><br><span style=\"font-size:.7rem;color:#8b97a8\">{int(rr.R_rk)}位</span>", "", ""),
-            (f"{RT_BANDS[bd]}<br><span style=\"font-size:.7rem;color:#8b97a8;font-weight:400\">"
-             f"{val:+.2f} = 総合 {rr.R:+.2f} / コース <span style=\"{rc_style(rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]])}\">"
-             f"{rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]]:+.2f}</span><br>上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜</span>", "", stl)]
+            (f"{tier_badge(rr[g + '_sc'])} <b>{rr[g + '_sc']:.1f}点</b><br><span style=\"font-size:.7rem;color:#8b97a8;font-weight:400\">"
+             f"{g} {int(rr[g + '_rk'])}位 / <span style=\"{rc_style(rc)}\">{rc_label(rc)}</span></span>", "", "")]
 
 
 heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
@@ -1254,9 +1264,8 @@ st.caption("モーター順位: 今期の全モーターの中での順位です
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
            f"　全国順位: レーティングの総合力を、全国の現役選手の中での位置で0〜100点にしたもの(1位=100点、真ん中=50点)と、その順位。"
            "ランク: S+ 97点以上 / S 90〜 / A 75〜 / B 55〜 / C 35〜 / D 15〜 / E 15点未満。"
-           "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
-           "下の数字は、この枠での強さ = 総合力 / そのコースの得手不得手(緑は得意、黄色は苦手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
-           "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")
+           "この枠(コース別): 総合力に、この枠のコースの得手不得手を足した強さを、全国の現役選手の中での位置で0〜100点にしたもの(ランクは全国順位と同じ区切り)。"
+           "下は、そのコースでの全国順位と、得手不得手(緑は得意、黄色は苦手、±0.05未満は並み)。")
 
 
 # オリジナル展示(展示航走の一周・まわり足・直線)の表

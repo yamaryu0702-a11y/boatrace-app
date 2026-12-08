@@ -1101,6 +1101,12 @@ rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l"
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
+st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
+st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
+           f"　全国順位: レーティングの総合力での、全国の現役選手の中での順位。"
+           "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
+           "下の数字は、この枠での強さ = 総合力 / そのコースの得手不得手(緑は得意、黄色は苦手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
+           "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")
 
 
 # オリジナル展示(展示航走の一周・まわり足・直線)の表
@@ -1152,13 +1158,29 @@ else:
                   "-0.25秒以下を「速い」(緑)、+0.25秒以上を「遅い」(黄色)。この値で1着・2着・3着の確率を補正しています(過去3年の検証で改善)。"
                   "まわり足は、検証で着順との関係がほとんど無かったので、補正には使っていません。"
                   if _ORI_ADJ else "平和島は、データがたまるまで、予想の補正には使わず表示だけです。"))
-st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
-st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
-           f"　全国順位: レーティングの総合力での、全国の現役選手の中での順位。"
-           "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
-           "下の数字は、この枠での強さ = 総合力 / そのコースの得手不得手(緑は得意、黄色は苦手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
-           "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")
+# 展示タイムの「平均からの差」による確率の変動(折りたたみ。開いたときだけ計算する)
+_sx = st.expander("展示タイムの「平均からの差」による、確率の変動(各艇の展示タイムを、平均より速く/遅くしたときの1着率・3連対率)",
+                  key=f"sensx_{race}", on_change="rerun")
+if getattr(_sx, "open", True):
+    with _sx:
+        sens, cur = sensitivity(date_iso, venue, race, merged_before(date_iso, venue), data_stamp())
+        which = st.radio("見る確率", ["1着率", "3連対率"], horizontal=True, key=f"sensw_{race}", label_visibility="collapsed")
+        j = 0 if which == "1着率" else 1
+        sh = [("艇", True)] + ([("いまの差(秒)", False)] if cur else []) + [(("±0.00(平均)" if g == 0 else f"{g:+.2f}"), False) for g in GAPS]
+        srows = []
+        for k in range(1, 7):
+            v0 = sens[(k, 0.0)][j]
+            row = [(chip(k), "l", "")]
+            if cur:
+                row.append((f"{cur[k - 1]:+.3f}", "", "color:#9fb0c6"))
+            for g in GAPS:
+                v = sens[(k, g)][j]
+                row.append((f'{v:.1f}<span style="color:#8b97a8;font-size:.7rem"> ({v - v0:+.1f})</span>', "", "background:rgba(34,211,238,.10)" if g == 0 else shade(v, 100 if j else 60)))
+            srows.append(row)
+        st.markdown(html_table(sh, srows), unsafe_allow_html=True)
+        st.caption("列の「+0.04」は、その艇の展示タイムが、そのレースの平均より0.04秒速い場合です(−は遅い場合)。1艇だけを動かし、ほかの艇は今の値のままです。"
+                   + ("" if cur else " ※展示タイム未取得のため、全艇が同じタイムの状態を基準にしています。") + " 括弧の中は、平均と同じ場合との差(ポイント)です。")
 
 g1, g2 = st.columns(2)
 with g1:
@@ -1167,9 +1189,9 @@ with g1:
     st.markdown(f'<div class="card"><h4>決まり手の確率(%)</h4>{kim_bar(r)}<p style="font-size:.8rem;margin:0 0 8px">型 <b style="{kata(B[B.race == r.race].win.max())[1]}">{kata(B[B.race == r.race].win.max())[0]}</b>(本命の1着 {B[B.race == r.race].win.max():.0f}%)　1号艇の1着 <b>{r.p1}%</b>　万舟 <b>{"—" if pd.isna(r.mando) else int(r.mando)}%</b><br>逃げやすいスリットになる確率(平均STからの予想・1着率には不使用) <b>{num(r.get("p_slit"))}%</b></p>'
                 f'<h4>目印</h4><div style="font-size:.78rem;color:#8b97a8;margin-bottom:4px">検証で回収率が比較的高かった条件。買いの推奨ではありません</div>{tag_html}</div>', unsafe_allow_html=True)
 with g2:
-    tt = T[T.rid == r.rid].sort_values("rank")
+    tt = T[T.rid == r.rid].sort_values("rank").head(5)
     rows = [[(str(int(x["rank"])), "l", ""), (combo_html(x.combo), "l", ""), (num(x.prob, "{:.2f}"), "", shade(x.prob, 10))] for _, x in tt.iterrows()]
-    st.markdown('<div class="card"><h4>3連単の確率 上位12通り</h4>' + html_table([("順位", True), ("出目", True), ("確率(%)", False)], rows)
+    st.markdown('<div class="card"><h4>3連単の確率 上位5通り</h4>' + html_table([("順位", True), ("出目", True), ("確率(%)", False)], rows)
                 + "</div>", unsafe_allow_html=True)
 
 _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
@@ -1376,26 +1398,6 @@ p1v = s2.p_first.iloc[0] if len(s2) else 0
 pc1, pc2 = st.columns([1, 2])
 pc1.metric(f"{a}号艇が1着になる確率", f"{p1v}%")
 pc2.altair_chart(pie(s2, "second", "2着"), width="stretch")
-
-st.markdown("**展示タイムの「平均からの差」による、確率の変動**")
-if st.checkbox("この数字を見る(各艇の展示タイムを、平均より速く/遅くしたときの1着率・3連対率)", key=f"sens_{race}"):
-    sens, cur = sensitivity(date_iso, venue, race, merged_before(date_iso, venue), data_stamp())
-    which = st.radio("見る確率", ["1着率", "3連対率"], horizontal=True, key=f"sensw_{race}", label_visibility="collapsed")
-    j = 0 if which == "1着率" else 1
-    heads = [("艇", True)] + ([("いまの差(秒)", False)] if cur else []) + [(("±0.00(平均)" if g == 0 else f"{g:+.2f}"), False) for g in GAPS]
-    rows = []
-    for k in range(1, 7):
-        v0 = sens[(k, 0.0)][j]
-        row = [(chip(k), "l", "")]
-        if cur:
-            row.append((f"{cur[k - 1]:+.3f}", "", "color:#9fb0c6"))
-        for g in GAPS:
-            v = sens[(k, g)][j]
-            row.append((f'{v:.1f}<span style="color:#8b97a8;font-size:.7rem"> ({v - v0:+.1f})</span>', "", "background:rgba(34,211,238,.10)" if g == 0 else shade(v, 100 if j else 60)))
-        rows.append(row)
-    st.markdown(html_table(heads, rows), unsafe_allow_html=True)
-    st.caption("列の「+0.04」は、その艇の展示タイムが、そのレースの平均より0.04秒速い場合です(−は遅い場合)。1艇だけを動かし、ほかの艇は今の値のままです。"
-               + ("" if cur else " ※展示タイム未取得のため、全艇が同じタイムの状態を基準にしています。") + " 括弧の中は、平均と同じ場合との差(ポイント)です。")
 
 st.caption("数字はモデルの推定値です。検証でも、確率の高い出目を買った回収率は100%に届いていません。")
 

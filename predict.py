@@ -173,14 +173,16 @@ def get_before(venue, ymd, races):
             boats, w = bi.parse(bi.fetch_html(venue, ymd, r))
             if w:
                 WEATHER[(venue, int(r))] = w
-            if venue == "05" and boats:   # 多摩川は、オリジナル展示(一周・直線)も取る。取れなければ展示タイムだけ
+            if boats:   # オリジナル展示(一周・まわり足・直線)も取る。取れなければ展示タイムだけ
                 try:
                     import original
-                    ori = {o["boat"]: o for o in original.parse_tamagawa(original.fetch_html("05", int(r), ymd))}
+                    html = original.fetch_html(venue, int(r), ymd)
+                    ori = {o["boat"]: o for o in (original.parse_tamagawa(html) if venue == "05" else original.parse(html))}
                     for b in boats:
                         o = ori.get(int(b["boat"]))
                         if o:
-                            b["lap_time"], b["straight_time"] = o["lap_time"], o["straight_time"]
+                            for c in ORI_SHOW:
+                                b[c] = o[c]
                 except Exception:
                     pass
             return r, boats
@@ -222,7 +224,7 @@ def build_live(date, venue, bent, brace, E, H, mu, sd, before):
             ex[(r, b["boat"])] = b.get("exhibit_time", np.nan)
     L["exhibit_time"] = [ex.get((r, b), np.nan) if ex.get((r, b), "") != "" else np.nan for r, b in zip(L.race, L.boat)]
     L["exhibit_time"] = pd.to_numeric(L.exhibit_time, errors="coerce")
-    for c in ORI_COLS:   # 多摩川のオリジナル展示(取れたときだけ)
+    for c in ORI_SHOW:   # オリジナル展示(取れたときだけ)
         v = {(r, b["boat"]): b.get(c, np.nan) for r, boats in before.items() for b in boats}
         L[c] = pd.to_numeric(pd.Series([v.get((r, b), np.nan) for r, b in zip(L.race, L.boat)], index=L.index).replace("", np.nan), errors="coerce")
     L = ori_features(L)
@@ -275,6 +277,7 @@ ORI_OFF = {"lap_time": {1: -0.3467, 2: -0.0691, 3: 0.06, 4: 0.1001, 5: 0.125, 6:
 ORI_SD = {"lap_time": 0.2975, "straight_time": 0.0932}
 ORI_THETA = np.array([-0.1421, -0.0726, -0.1018, -0.0632, -0.0863, -0.0465])   # (1着, 2着, 3着) × (一周, 直線)
 ORI_COLS = ("lap_time", "straight_time")
+ORI_SHOW = ("lap_time", "turn_time", "straight_time")   # 取り込んで表示する列(まわり足は補正には使わない)
 ORI_HIST = Path("data/original/original05_hist.csv.gz")
 _ORI = {}
 
@@ -307,7 +310,7 @@ def ori_history():
 def ori_features(L):
     """L に ori_lap / ori_str(秒。本人・枠のいつもとの差。マイナスが速い)を付ける。一周・直線が5艇以上そろったレースだけ"""
     L["ori_lap"], L["ori_str"] = np.nan, np.nan
-    if "lap_time" not in L.columns or L.lap_time.notna().sum() == 0:
+    if "lap_time" not in L.columns or L.lap_time.notna().sum() == 0 or (L.venue != "05").any():   # 補正は多摩川だけ(平和島は表示のみ)
         return L
     try:
         by = ori_history()
@@ -483,6 +486,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
                              "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r),
                              "lap": None if pd.isna(r.get("lap_time", np.nan)) else float(r.lap_time),
                              "straight": None if pd.isna(r.get("straight_time", np.nan)) else float(r.straight_time),
+                             "turn": None if pd.isna(r.get("turn_time", np.nan)) else float(r.turn_time),
                              "ori_lap": None if pd.isna(r.get("ori_lap", np.nan)) else round(float(r.ori_lap), 3),
                              "ori_str": None if pd.isna(r.get("ori_str", np.nan)) else round(float(r.ori_str), 3)})
     # 各艇が1着のとき、2着がどの艇になるかの確率(%)

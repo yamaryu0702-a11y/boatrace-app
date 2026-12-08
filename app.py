@@ -1095,36 +1095,63 @@ def rating_cell(x):
              f"{rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]]:+.2f}</span><br>上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜</span>", "", stl)]
 
 
-_ORI_ON = venue == "05"
-
-
-def ori_cell(x):
-    """多摩川のオリジナル展示: 一周+直線の、本人・枠のいつもとの差(秒)。-0.25以下は緑(速い)、+0.25以上は黄色(遅い)"""
-    lap, stt = x.get("lap"), x.get("straight")
-    if lap is None or pd.isna(lap):
-        return ("—", "", "")
-    sub = f'<br><span style="font-size:.7rem;color:#8b97a8;font-weight:400">一周 {lap:.2f} / 直線 {stt:.2f}'
-    ol, os_ = x.get("ori_lap"), x.get("ori_str")
-    if ol is None or pd.isna(ol):
-        return (f"—{sub}</span>", "", "")
-    v = ol + os_
-    lab, stl = ("速い", "color:#3fb950;font-weight:700") if v <= -0.25 else (("遅い", "color:#f0b429;font-weight:700") if v >= 0.25 else ("普通", ""))
-    return (f"{lab} {v:+.2f}秒{sub}<br>(一周 {ol:+.2f} / 直線 {os_:+.2f})</span>", "", stl)
-
-
-heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False)] \
-    + ([("一周+直線(いつもとの差)", False)] if _ORI_ON else []) + [("モーター2連率(%)", False), ("モーター順位", False)]
+heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
 rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
-         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", "")]
-        + ([ori_cell(x)] if _ORI_ON else []) + [(num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
+         (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
-if _ORI_ON:
-    st.caption("一周+直線(いつもとの差): 多摩川の公式サイトのオリジナル展示(展示航走の一周・直線のタイム)を、レースの平均との差にし、"
-               "さらに「この枠のいつもの差」(1号艇は一周が約0.35秒速く出るなど)と「本人の直近30走のいつもの差」を引いた値です。マイナスが速い。"
-               "-0.25秒以下を「速い」(緑)、+0.25秒以上を「遅い」(黄色)としています。速い艇ほど1着・2着・3着の確率を上げる補正を、予想に入れています"
-               "(過去3年の検証で、3連単の当たりやすさが改善)。展示タイムの取り込みボタンで、一緒に取り込みます。まだ出ていないときは「—」です。")
+
+
+# オリジナル展示(展示航走の一周・まわり足・直線)の表
+GOOD, BAD = "color:#3fb950;font-weight:700", "color:#f0b429;font-weight:700"
+
+
+def _ori_col(col):
+    """艇 -> 値。値がある艇だけ"""
+    return {int(x.boat): float(x[col]) for _, x in bb.iterrows() if col in bb.columns and x.get(col) is not None and pd.notna(x.get(col))}
+
+
+def _rank_style(vals, b):
+    """その列で一番速い艇は緑、一番遅い艇は黄色(3艇以上そろったとき)"""
+    if b not in vals or len(vals) < 3:
+        return ""
+    return GOOD if vals[b] == min(vals.values()) else (BAD if vals[b] == max(vals.values()) else "")
+
+
+_ex, _lap, _turn, _str = _ori_col("exhibit"), _ori_col("lap"), _ori_col("turn"), _ori_col("straight")
+_ORI_ADJ = venue == "05"
+st.markdown("**オリジナル展示(展示航走のタイム)**")
+if not _lap:
+    st.caption("まだ取り込まれていません。上の「このレースの展示タイムを取り込む」で、展示タイムと一緒に取り込みます(公式サイトに出たあと)。")
+else:
+    _lm = float(np.mean(list(_lap.values())))
+    oh = [("艇", True), ("選手", True), ("展示タイム", False), ("一周", False), ("一周 平均との差", False), ("まわり足", False), ("直線", False)] \
+        + ([("一周+直線 いつもとの差", False)] if _ORI_ADJ else [])
+    orows = []
+    for _, x in bb.iterrows():
+        b = int(x.boat)
+        lap_d = (f"{_lap[b] - _lm:+.2f}", "", GOOD if _lap[b] - _lm <= -0.3 else (BAD if _lap[b] - _lm >= 0.3 else "")) if b in _lap else ("—", "", "")
+        row = [(chip(b), "l", ""), (str(x["name"]), "l", ""),
+               (num(_ex.get(b), "{:.2f}"), "", _rank_style(_ex, b)), (num(_lap.get(b), "{:.2f}"), "", _rank_style(_lap, b)), lap_d,
+               (num(_turn.get(b), "{:.2f}"), "", _rank_style(_turn, b)), (num(_str.get(b), "{:.2f}"), "", _rank_style(_str, b))]
+        if _ORI_ADJ:
+            ol, os_ = x.get("ori_lap"), x.get("ori_str")
+            if ol is None or pd.isna(ol):
+                row.append(("—", "", ""))
+            else:
+                v = ol + os_
+                lab, stl = ("速い", GOOD) if v <= -0.25 else (("遅い", BAD) if v >= 0.25 else ("普通", ""))
+                row.append((f'{lab} {v:+.2f}<br><span style="font-size:.7rem;color:#8b97a8;font-weight:400">一周 {ol:+.2f} / 直線 {os_:+.2f}</span>', "", stl))
+        orows.append(row)
+    st.markdown(html_table(oh, orows), unsafe_allow_html=True)
+    st.caption("単位は秒(小さいほど速い)。各列で一番速い艇は緑、一番遅い艇は黄色。"
+               "一周 平均との差: このレースの6艇の一周の平均との差(マイナスが速い。-0.3秒以下は緑、+0.3秒以上は黄色)。"
+               "1号艇は内側を回るので、ふだんから約0.35秒速く出ます。外の艇に一周で0.4秒以上負けている1号艇は、1着率が約42%に下がります(多摩川の過去3年)。"
+               + ("一周+直線 いつもとの差: 一周・直線それぞれを、平均との差から「この枠のいつもの差」と「本人の直近30走のいつもの差」を引いた値の合計。"
+                  "-0.25秒以下を「速い」(緑)、+0.25秒以上を「遅い」(黄色)。この値で1着・2着・3着の確率を補正しています(過去3年の検証で改善)。"
+                  "まわり足は、検証で着順との関係がほとんど無かったので、補正には使っていません。"
+                  if _ORI_ADJ else "平和島は、データがたまるまで、予想の補正には使わず表示だけです。"))
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"

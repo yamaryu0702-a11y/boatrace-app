@@ -363,10 +363,14 @@ def predict_venue(L, venue, date):
         pkim[pk["kimarite_model"].classes_] = pk["kimarite_model"].predict_proba(x)[0]
         p = tri_probs(pkim, w, t3, pk["tables"], pk["bw"], pk["bt"], *pk["gamma"])
         p = boat6_adjust(p)
+        p0 = p
         if venue == "05":
             p = ori_adjust(p, d)
         # 表示する1着率・3連対率は、3連単ベース(120通りの合計)にそろえる。艇モデルの値より、1号艇が強いレースで実際に近い(検証済み)
         d = d.copy()
+        # オリジナル展示の補正を入れる前の1着率・3連対率(補正でどれだけ動いたかの表示用)
+        d["win_prob0"] = [float(p0[PERMS[:, 0] == i].sum()) for i in range(6)]
+        d["top3_prob0"] = [float(p0[(PERMS == i).any(axis=1)].sum()) for i in range(6)]
         d["win_prob"] = [float(p[PERMS[:, 0] == i].sum()) for i in range(6)]
         d["top3_prob"] = [float(p[(PERMS == i).any(axis=1)].sum()) for i in range(6)]
         race_rows.append((race, d, pkim, p))
@@ -487,6 +491,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
                              "lap": None if pd.isna(r.get("lap_time", np.nan)) else float(r.lap_time),
                              "straight": None if pd.isna(r.get("straight_time", np.nan)) else float(r.straight_time),
                              "turn": None if pd.isna(r.get("turn_time", np.nan)) else float(r.turn_time),
+                             "win0": round(float(r.get("win_prob0", r.win_prob)) * 100, 1), "top30": round(float(r.get("top3_prob0", r.top3_prob)) * 100, 1),
                              "ori_lap": None if pd.isna(r.get("ori_lap", np.nan)) else round(float(r.ori_lap), 3),
                              "ori_str": None if pd.isna(r.get("ori_str", np.nan)) else round(float(r.ori_str), 3)})
     # 各艇が1着のとき、2着がどの艇になるかの確率(%)

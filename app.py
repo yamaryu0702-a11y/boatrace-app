@@ -314,7 +314,26 @@ def rating_rank(stamp):
     d = d[(d.regno.map(last).fillna("") >= cut) & (d.regno.map(n).fillna(0) >= 50)].copy()
     for c in ["R"] + [nm_ for nm_, _ in RT_GROUPS]:
         d[c + "_rk"] = d[c].rank(ascending=False, method="min").astype(int)
+        # 0〜100点: 全国の現役の中での位置(1位=100、真ん中=50、最下位=0)
+        d[c + "_sc"] = (100 * (len(d) - d[c + "_rk"]) / max(len(d) - 1, 1)).round(1)
     return d.set_index("regno"), len(d)
+
+
+# 点数(0〜100)の7段階。(下限, 表示, 色)
+TIERS = [(97, "S+", "#ffd700"), (90, "S", "#e6b422"), (75, "A", "#ff69b4"), (55, "B", "#ff4d4d"),
+         (35, "C", "#ff9f1a"), (15, "D", "#f5d90a"), (-1, "E", "#3fb950")]
+
+
+def tier(sc):
+    return next((lab, col) for lo, lab, col in TIERS if sc >= lo)
+
+
+def tier_badge(sc, big=False):
+    lab, col = tier(sc)
+    glow = ";box-shadow:0 0 6px #ffd700" if lab == "S+" else ""
+    fs = "1.1rem" if big else ".75rem"
+    return (f'<span style="display:inline-block;min-width:1.9em;text-align:center;padding:0 5px;border-radius:5px;font-weight:800;'
+            f'font-size:{fs};background:{col};color:#111{glow}">{lab}</span>')
 
 
 # レーティング(走る前・コース別の得手不得手と当地適性込み)と成績の関係。全国、2026-01-01〜2026-11-18、292,716走。
@@ -368,14 +387,16 @@ def rating_card(regno):
     r = d.loc[regno]
     top = lambda k: f"上位 {max(1, int(np.ceil(k / tot * 100)))}%"
     cells = "".join(f'<div style="text-align:center;padding:4px 10px"><div style="font-size:.72rem;color:#8b97a8">{nm_}</div>'
-                    f'<div style="font-weight:700">{int(r[nm_ + "_rk"])}位</div><div style="font-size:.7rem;color:#8b97a8">{r[nm_]:+.2f}</div>'
+                    f'<div style="font-weight:700;font-size:1.05rem">{tier_badge(r[nm_ + "_sc"])} {r[nm_ + "_sc"]:.1f}点</div><div style="font-size:.7rem;color:#8b97a8">{int(r[nm_ + "_rk"])}位 / {r[nm_]:+.2f}</div>'
                     f'<div style="font-size:.72rem;{rc_style(r["rc_" + nm_])}">{rc_label(r["rc_" + nm_])}</div></div>'
                     for nm_, _ in RT_GROUPS)
-    st.markdown(f'<div class="card"><h4>レーティング順位(全国の現役 {tot}人中)</h4>'
-                f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span style="font-size:1.6rem;font-weight:800;color:#22d3ee">{int(r.R_rk)}位</span>'
-                f'<span style="font-size:.85rem;color:#a9bddb">総合力 {r.R:+.2f}({top(int(r.R_rk))})</span></div>'
+    st.markdown(f'<div class="card"><h4>レーティング(全国の現役 {tot}人中)</h4>'
+                f'<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">{tier_badge(r.R_sc, True)}<span style="font-size:1.6rem;font-weight:800;color:#22d3ee">{r.R_sc:.1f}点</span>'
+                f'<span style="font-size:.85rem;color:#a9bddb">{int(r.R_rk)}位({top(int(r.R_rk))})　総合力 {r.R:+.2f}</span></div>'
                 f'<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">{cells}</div>'
-                '<p style="font-size:.72rem;color:#8b97a8;margin:6px 0 0">全国24場の全走から計算した強さ(平均0。+1で、おおよそ上位16%)。コース別は、総合力にそのコースの得手不得手を足したもの。'
+                '<p style="font-size:.72rem;color:#8b97a8;margin:6px 0 0">点数は、全国の現役選手の中での位置(1位=100点、真ん中=50点、最下位=0点。80点なら上位20%)。'
+                'ランク: S+ 97点以上(上位3%) / S 90〜 / A 75〜 / B 55〜 / C 35〜 / D 15〜 / E 15点未満。'
+                'もとの数値は、全国24場の全走から計算した強さ(平均0。+1で、おおよそ上位16%)。コース別は、総合力にそのコースの得手不得手を足したもの。'
                 '得意・苦手は、そのコースの得手不得手(総合力との差。緑は得意、黄色は苦手、±0.05未満は並み)。'
                 '走数が少ない選手は、実力より低めに出やすい。</p></div>', unsafe_allow_html=True)
     with st.expander("レーティングと3連対率・1着率の関係(コース別・20%ごと)"):
@@ -727,6 +748,125 @@ def _stat_row(label, x):
 
 SHOW_PHOTO = True   # 選手ページの写真。外すときは False にする
 
+HEX_ITEMS = ["総合力", "スタート力", "イン力", "攻め力", "安定感", "当地適性"]
+
+
+@st.cache_data(max_entries=1, show_spinner="能力チャートを計算中…")
+def hex_stats(stamp):
+    """6角形チャート用の素点(登番ごと)。直近365日の全国の走(当地適性は全期間)。
+    コースの有利不利をならすため、攻め力・安定感・当地適性は「そのコースの全国平均との差」で数える。少ない走数は平均に寄せる。"""
+    h = H[["date", "venue", "regno", "finish", "course", "start_time"]].copy()
+    h["c"] = pd.to_numeric(h.course, errors="coerce")
+    h["fin"] = pd.to_numeric(h.finish.where(h.finish.str.fullmatch(r"0[1-6]", na=False)), errors="coerce")
+    h["F"] = (h.finish == "F").astype(float)
+    h["st"] = pd.to_numeric(h.start_time, errors="coerce").where(lambda s: s.between(0, 0.4))
+    h = h[h.c.between(1, 6)]
+    ok = h.fin.notna()
+    h["w"] = (h.fin == 1).astype(float).where(ok)
+    h["t3"] = (h.fin <= 3).astype(float).where(ok)
+    h["w_r"] = h.w - h.groupby("c").w.transform("mean")      # コース平均との差
+    h["t3_r"] = h.t3 - h.groupby("c").t3.transform("mean")
+    cut = (pd.to_datetime(h.date.max()) - pd.Timedelta(days=365)).strftime("%Y-%m-%d")
+    y = h[h.date >= cut]
+    g = y.groupby("regno")
+    shr = lambda s, n, k: s / (n + k)
+    out = pd.DataFrame(index=g.size().index)
+    n_st = g.st.count()
+    # スタート力: 平均ST(小さいほど良い)。フライング1回ごとに、およそ0.01秒ぶん不利にする。走数が少ないと全体平均に寄せる
+    st_mean = y.st.mean()
+    out["スタート力"] = -((g.st.sum() + 10 * st_mean) / (n_st + 10) + 0.3 * g.F.sum() / (g.size() + 30))
+    i1 = y[y.c == 1].groupby("regno")
+    out["イン力"] = ((i1.w.sum() + 10 * y[y.c == 1].w.mean()) / (i1.w.count() + 10)).reindex(out.index)
+    o = y[y.c >= 2].groupby("regno")
+    out["攻め力"] = shr(o.w_r.sum(), o.w_r.count(), 20).reindex(out.index)
+    out["安定感"] = shr(g.t3_r.sum(), g.t3_r.count(), 20)
+    # 当地適性: 平和島・多摩川での3連対(コース補正)を、全選手と比べる(絶対評価)。全期間。
+    # 当地の走数が少ないときは、その選手の全国での成績に寄せる(当地を走っていない強い選手が、不当に低く出ないように)
+    allg = h.groupby("regno").t3_r
+    nat = (allg.sum() / (allg.count() + 20)).reindex(out.index).fillna(0)
+    K_LOCAL = 30
+    for v, m in (("04", h.venue == "04"), ("05", h.venue == "05"), ("all", h.venue.isin(["04", "05"]))):
+        lv = h[m].groupby("regno").t3_r
+        s, n = lv.sum().reindex(out.index).fillna(0), lv.count().reindex(out.index).fillna(0)
+        out["当地_" + v] = (s + K_LOCAL * nat) / (n + K_LOCAL)
+    out["n_local04"] = h[h.venue == "04"].groupby("regno").size().reindex(out.index).fillna(0)
+    out["n_local05"] = h[h.venue == "05"].groupby("regno").size().reindex(out.index).fillna(0)
+    return out
+
+
+def hex_scores(regno, venue=None):
+    """6項目の0〜100点(全国の現役の中での位置)。venue: 当地適性をどの場で見るか(None なら平和島・多摩川の合計)"""
+    d, tot = rating_rank(data_stamp())
+    S = hex_stats(data_stamp()).reindex(d.index)
+    if regno not in d.index:
+        return None
+    col = {"04": "当地_04", "05": "当地_05"}.get(venue, "当地_all")
+    raw = {"総合力": d.R, "スタート力": S["スタート力"], "イン力": S["イン力"], "攻め力": S["攻め力"], "安定感": S["安定感"], "当地適性": S[col]}
+    out = {}
+    for k, s in raw.items():
+        s = s.astype(float)
+        out[k] = float(s.rank(pct=True).loc[regno] * 100) if pd.notna(s.loc[regno]) else np.nan
+    return out
+
+
+def radar_svg(vals, size=260):
+    """6角形のレーダーチャート(SVG)。vals: {項目: 0〜100}"""
+    import math
+    cx = cy = size / 2
+    R = size * 0.34
+    n = len(HEX_ITEMS)
+    ang = [-math.pi / 2 + 2 * math.pi * i / n for i in range(n)]
+    pt = lambda r, a: (cx + r * math.cos(a), cy + r * math.sin(a))
+    parts = []
+    for f in (0.25, 0.5, 0.75, 1.0):
+        pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(R * f, a) for a in ang))
+        parts.append(f'<polygon points="{pts}" fill="none" stroke="#3a4658" stroke-width="{1.2 if f == 1 else .7}"/>')
+    for a in ang:
+        x, y = pt(R, a)
+        parts.append(f'<line x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" stroke="#3a4658" stroke-width=".7"/>')
+    v = [0 if pd.isna(vals.get(k)) else vals[k] for k in HEX_ITEMS]
+    pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(R * max(x_, 2) / 100, a) for x_, a in zip(v, ang)))
+    parts.append(f'<polygon points="{pts}" fill="rgba(34,211,238,.28)" stroke="#22d3ee" stroke-width="2"/>')
+    for k, x_, a in zip(HEX_ITEMS, v, ang):
+        lx, ly = pt(R + 30, a)
+        lab, colr = tier(x_)
+        txt = "—" if pd.isna(vals.get(k)) else f"{x_:.1f}"
+        parts.append(f'<text x="{lx:.1f}" y="{ly - 4:.1f}" text-anchor="middle" font-size="11" fill="#c9d4e5">{k}</text>'
+                     f'<text x="{lx:.1f}" y="{ly + 10:.1f}" text-anchor="middle" font-size="11" font-weight="700" fill="{colr}">{lab} {txt}</text>')
+    return (f'<svg viewBox="-40 -6 {size + 80} {size + 12}" style="width:100%;max-width:{size + 80}px;display:block;margin:auto">'
+            f'{"".join(parts)}</svg>')
+
+
+def hex_card(regno, venue=None):
+    try:
+        sc = hex_scores(regno, venue)
+    except Exception:  # noqa: BLE001
+        return
+    if sc is None:
+        return
+    where = {"04": "平和島", "05": "多摩川"}.get(venue, "平和島・多摩川")
+    try:
+        S = hex_stats(data_stamp())
+        n_local = int(sum(S.loc[regno, f"n_local{v}"] for v in ({"04": ["04"], "05": ["05"]}.get(venue, ["04", "05"]))))
+    except (KeyError, Exception):  # noqa: BLE001
+        n_local = 0
+    st.markdown(f'<div class="card"><h4>能力チャート</h4>{radar_svg(sc)}'
+                '<p style="font-size:.72rem;color:#8b97a8;margin:6px 0 0">どれも、全国の現役選手の中での位置(0〜100点。50点が真ん中)。直近1年の全国の走から計算。'
+                '総合力: レーティング。スタート力: 平均STの速さ(フライングは減点)。イン力: 1コースの1着率。'
+                '攻め力: 2〜6コースでの1着率(コースごとの平均との差)。安定感: 3連対率(コースごとの平均との差)。'
+                f'当地適性: {where}での3連対率(コースごとの平均との差。過去3年)を、全選手と比べたもの。'
+                f'{where}での走数が少ない選手は、全国での成績に寄せて計算({where} {n_local}走)。</p></div>', unsafe_allow_html=True)
+
+
+@st.cache_data
+def racer_kana():
+    """登番 → フリガナ(公式の選手期別成績データから作った data/racer_kana.csv)"""
+    try:
+        k = pd.read_csv("data/racer_kana.csv", dtype=str, encoding="utf-8-sig")
+        return dict(zip(k.regno, k.kana))
+    except FileNotFoundError:
+        return {}
+
 
 def racer_panel(regno, key, motor=None):
     """motor: (場コード, モーター番号, 日付) 。このレースで乗るモーターとの相性を出すとき"""
@@ -741,9 +881,12 @@ def racer_panel(regno, key, motor=None):
     # 選手の写真(公式サイトの画像を直接読み込む。保存はしない。読み込めないときは非表示)
     photo = (f'<img src="https://www.boatrace.jp/racerphoto/{regno}.jpg" alt="" onerror="this.style.display=\'none\'" '
              f'style="width:80px;height:auto;border-radius:6px;flex:0 0 auto">') if SHOW_PHOTO and str(regno).isdigit() else ""
-    st.markdown(f'<div class="card" style="display:flex;gap:12px;align-items:center">{photo}<h4 style="margin:0">{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
+    kana = racer_kana().get(str(regno), "")
+    kana_html = f'<div style="font-size:.72rem;color:#8b97a8;font-weight:400;margin-bottom:1px">{kana}</div>' if kana else ""
+    st.markdown(f'<div class="card" style="display:flex;gap:12px;align-items:center">{photo}<h4 style="margin:0">{kana_html}{nm}　<span style="font-weight:400;font-size:.85rem">登番 {regno}　級 {cl}　'
                 f'データ: {h.date.min()} 〜 {h.date.max()}(全国 {int(h.fin.notna().sum())}走)</span></h4></div>', unsafe_allow_html=True)
     rating_card(regno)
+    hex_card(regno, motor[0] if motor else None)
     o1, o2 = st.columns(2)
     scope = o1.radio("場", ["全国", "平和島", "多摩川"], horizontal=True, key=f"rp_s_{key}")
     nlast = o2.radio("範囲", ["直近30走", "直近60走", "直近100走", "すべて"], horizontal=True, index=1, key=f"rp_n_{key}")
@@ -858,13 +1001,13 @@ def racer_panel(regno, key, motor=None):
                     row.append((f"{q['mean'].iloc[0] * 100:.0f}%({int(q['size'].iloc[0])}人)" if len(q) and q["size"].iloc[0] >= 20 else "—", "",
                                 shade(q["mean"].iloc[0] * 100, 100) if len(q) and q["size"].iloc[0] >= 20 else ""))
                 brow.append(row)
-            st.markdown("**予選を突破する条件**")
-            st.markdown("- 予選は、着順ごとに得点が付きます(1着10点、2着8点、3着6点、4着4点、5着2点、6着1点)。得点の合計を、走った回数で割った**得点率**の、高い順に、準優勝戦に進みます。\n"
+            _ex = st.expander("予選を突破する条件(得点率ごとの進出率)")
+            _ex.markdown("- 予選は、着順ごとに得点が付きます(1着10点、2着8点、3着6点、4着4点、5着2点、6着1点)。得点の合計を、走った回数で割った**得点率**の、高い順に、準優勝戦に進みます。\n"
                         "- 通常は、上位18名(準優勝戦3レース×6名)が、準優勝戦に進みます。開催の日程や、出場人数によって、変わる場合があります。\n"
                         "- 準優勝戦では、各組の上位2着以内が、優勝戦に進みます(優勝戦は6名)。\n"
                         "- 実際の得点率には、事故点(フライング・出遅れ・欠場など)による減点も含まれます。この画面の得点率は、着順だけから計算した目安です。")
-            st.markdown(html_table(hdr, brow), unsafe_allow_html=True)
-            st.caption("過去の平和島・多摩川の、準優勝戦がある開催で、予選を4走以上した選手の、得点率ごとの準優進出率(実績)。20人未満の区分は、表示しません。"
+            _ex.markdown(html_table(hdr, brow), unsafe_allow_html=True)
+            _ex.caption("過去の平和島・多摩川の、準優勝戦がある開催で、予選を4走以上した選手の、得点率ごとの準優進出率(実績)。20人未満の区分は、表示しません。"
                        "目安: 得点率5.5〜6.0で、進出は約5割、6.0〜6.5で、約7〜8割、7.0以上で、ほぼ進出できます。")
         except Exception:  # noqa: BLE001
             pass
@@ -1095,7 +1238,7 @@ def rating_cell(x):
     val = rr[RT_GROUPS[RT_CGROUP[c]][0]]
     bd = int(np.searchsorted(RT_TABLE["cuts"][c], val, side="right"))
     stl = "color:#3fb950;font-weight:700" if bd == 4 else ("color:#f0b429;font-weight:700" if bd == 0 else "")
-    return [(f"{int(rr.R_rk)}位", "", ""),
+    return [(f"{tier_badge(rr.R_sc)} <b>{rr.R_sc:.1f}点</b><br><span style=\"font-size:.7rem;color:#8b97a8\">{int(rr.R_rk)}位</span>", "", ""),
             (f"{RT_BANDS[bd]}<br><span style=\"font-size:.7rem;color:#8b97a8;font-weight:400\">"
              f"{val:+.2f} = 総合 {rr.R:+.2f} / コース <span style=\"{rc_style(rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]])}\">"
              f"{rr['rc_' + RT_GROUPS[RT_CGROUP[c]][0]]:+.2f}</span><br>上位20%は {RT_TABLE['cuts'][c][3]:+.2f}〜</span>", "", stl)]
@@ -1109,7 +1252,8 @@ rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l"
 st.markdown(html_table(heads, rows), unsafe_allow_html=True)
 st.caption("モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。")
 st.caption("選手名を押すと、その選手の個別ページ(成績・決まり手・モーター・予選突破)に移ります。　平均ST: 直近20走のST(秒。小さいほど速い)。"
-           f"　全国順位: レーティングの総合力での、全国の現役選手の中での順位。"
+           f"　全国順位: レーティングの総合力を、全国の現役選手の中での位置で0〜100点にしたもの(1位=100点、真ん中=50点)と、その順位。"
+           "ランク: S+ 97点以上 / S 90〜 / A 75〜 / B 55〜 / C 35〜 / D 15〜 / E 15点未満。"
            "この枠(コース別): この枠のコースを走った選手の中での5段階(緑は上位20%、黄色は下位20%)。"
            "下の数字は、この枠での強さ = 総合力 / そのコースの得手不得手(緑は得意、黄色は苦手)と、上位20%に入る基準。基準はコースごとに違い、外のコースほど低い"
            "(弱い選手が回ることが多いため)。そのため、全国順位が下の選手の方が、段階が上になることがあります。")

@@ -373,6 +373,7 @@ def predict_venue(L, venue, date):
         d["top3_prob0"] = [float(p0[(PERMS == i).any(axis=1)].sum()) for i in range(6)]
         d["win_prob"] = [float(p[PERMS[:, 0] == i].sum()) for i in range(6)]
         d["top3_prob"] = [float(p[(PERMS == i).any(axis=1)].sum()) for i in range(6)]
+        d.attrs["p0"] = p0   # 補正前の3連単確率(「展示↑」の目印用)
         race_rows.append((race, d, pkim, p))
     return race_rows, pk
 
@@ -515,10 +516,14 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
                 pc = float(p[(PERMS[:, 0] == a) & (PERMS[:, 1] == b) & (PERMS[:, 2] == c)].sum())
                 APP["third"].append({"rid": rid, "first": a + 1, "second": b + 1, "third": c + 1, "p_pair": round(pab * 100, 2),
                                      "prob": round(pc / pab * 100, 1) if pab > 0 else 0.0})
+    # up: オリジナル展示の補正で、確率が何倍になったか(補正なしなら1)
+    p0 = d.attrs.get("p0")
+    up = p / np.clip(p0, 1e-12, None) if p0 is not None and len(p0) == len(p) else np.ones(len(p))
     for rank, i in enumerate(top, 1):
-        APP["tri_all"].append({"rid": rid, "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 3)})
+        APP["tri_all"].append({"rid": rid, "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 3), "up": round(float(up[i]), 3)})
     for rank, i in enumerate(top[:12], 1):
-        APP["tri"].append({"rid": rid, "venue": venue, "race": int(race), "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 2)})
+        APP["tri"].append({"rid": rid, "venue": venue, "race": int(race), "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 2),
+                           "up": round(float(up[i]), 3)})
 
 
 SCEN = []

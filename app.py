@@ -1127,6 +1127,24 @@ def _rank_style(vals, b):
 
 
 # 一周の「枠のいつもの差」(レース平均との差の平均。多摩川の過去3年)。1号艇は内側を回るので、ふだんから約0.35秒速く出る
+UP_HI, UP_LO, UP_MINP = 1.2, 0.8, 2.0   # 展示↑/展示↓の目印(補正での確率の倍率、確率%の下限)
+
+
+def up_cell(u, prob):
+    """3連単の表の「展示」列: オリジナル展示の補正で確率が何倍になったか"""
+    try:
+        u = float(u)
+    except (TypeError, ValueError):
+        return ("", "", "")
+    if u != u or prob < UP_MINP:
+        return ("", "", "")
+    if u >= UP_HI:
+        return (f"↑×{u:.2f}", "", "background:rgba(46,160,67,.28);font-weight:700")
+    if u <= UP_LO:
+        return (f"↓×{u:.2f}", "", "background:rgba(220,60,60,.22)")
+    return (f"×{u:.2f}", "", "color:#8b97a8")
+
+
 LAP_OFF = {1: -0.35, 2: -0.07, 3: 0.06, 4: 0.10, 5: 0.13, 6: 0.13}
 
 
@@ -1227,8 +1245,19 @@ with g1:
                 f'<h4>目印</h4><div style="font-size:.78rem;color:#8b97a8;margin-bottom:4px">検証で回収率が比較的高かった条件。買いの推奨ではありません</div>{tag_html}</div>', unsafe_allow_html=True)
 with g2:
     tt = T[T.rid == r.rid].sort_values("rank").head(5)
-    rows = [[(str(int(x["rank"])), "l", ""), (combo_html(x.combo), "l", ""), (num(x.prob, "{:.2f}"), "", shade(x.prob, 10))] for _, x in tt.iterrows()]
-    st.markdown('<div class="card"><h4>3連単の確率 上位5通り</h4>' + html_table([("順位", True), ("出目", True), ("確率(%)", False)], rows)
+    has_up = "up" in tt.columns and r.venue == "05"
+    rows = [[(str(int(x["rank"])), "l", ""), (combo_html(x.combo), "l", ""), (num(x.prob, "{:.2f}"), "", shade(x.prob, 10))]
+            + ([up_cell(x.get("up"), x.prob)] if has_up else []) for _, x in tt.iterrows()]
+    heads = [("順位", True), ("出目", True), ("確率(%)", False)] + ([("展示", False)] if has_up else [])
+    extra = ""
+    if has_up and "up" in TA.columns:
+        ta5 = TA[(TA.rid == r.rid) & (TA["rank"] > 5) & (TA.up >= UP_HI) & (TA.prob >= UP_MINP)].sort_values("rank")
+        if len(ta5):
+            extra = ('<div style="font-size:.8rem;margin-top:6px">上位5以外の展示↑: '
+                     + "、".join(f'{combo_html(c)} {p:.1f}%(×{u:.2f})' for c, p, u in zip(ta5.combo, ta5.prob, ta5.up)) + "</div>")
+    st.markdown('<div class="card"><h4>3連単の確率 上位5通り</h4>' + html_table(heads, rows) + extra
+                + ("<div style='font-size:.75rem;color:#8b97a8;margin-top:4px'>展示↑: オリジナル展示の補正で確率が1.2倍以上になった目(確率2%以上)。"
+                   "過去の検証では回収率106%(確定オッズ、95%の範囲91〜124%)。展示↓(0.8倍以下)は60%。買いの推奨ではありません</div>" if has_up else "")
                 + "</div>", unsafe_allow_html=True)
 
 _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
@@ -1302,13 +1331,16 @@ def show_set(i, combos, bad):
     m2.metric("どれかが当たる確率", f"{tot:.2f}%")
     m3.metric("1点あたりの平均確率", f"{tot / len(df):.2f}%")
     has_odds = bool(ODDS)
-    heads = [("出目", True), ("確率(%)", False), ("順位", False), ("損益分岐(倍)", False)] + ([("オッズ", False), ("期待値", False)] if has_odds else [])
+    show_up = "up" in ta.columns and r.venue == "05"
+    heads = ([("出目", True), ("確率(%)", False), ("順位", False)] + ([("展示", False)] if show_up else []) + [("損益分岐(倍)", False)]
+             + ([("オッズ", False), ("期待値", False)] if has_odds else []))
 
     def mk_rows(d):
         out = []
         for _, x in d.iterrows():
-            row = [(combo_html(x.combo), "l", ""), (f"{x.prob:.2f}", "", shade(x.prob, 10)), (f"{int(x['rank'])}位 / 120", "", ""),
-                   (f"{100 / x.prob:.0f}倍" if x.prob > 0 else "—", "", "")]
+            row = ([(combo_html(x.combo), "l", ""), (f"{x.prob:.2f}", "", shade(x.prob, 10)), (f"{int(x['rank'])}位 / 120", "", "")]
+                   + ([up_cell(ta.loc[x.combo, "up"], x.prob)] if show_up else [])
+                   + [(f"{100 / x.prob:.0f}倍" if x.prob > 0 else "—", "", "")])
             if has_odds:
                 o = ODDS.get(x.combo)
                 if o is None:

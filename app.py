@@ -39,6 +39,7 @@ LOCK = _get_lock()
 st.set_page_config(page_title="ボートレース予想", page_icon="🚤", layout="wide")
 st.markdown("""
 <style>
+  @import url('https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Antique&display=swap');   /* 演出用の漫画書体 */
   :root { color-scheme: dark; }
   .stApp {
     background:
@@ -81,6 +82,203 @@ st.markdown("""
   .card h4 { margin:0 0 6px; font-size:.95rem; }
   .tag { display:inline-block; padding:3px 10px; margin:2px 6px 2px 0; border-radius:10px; border-left:3px solid #22d3ee; background:#0d1219; font-size:.85rem; }
   .tag.warn { border-left-color:#fbbf24; color:#fbbf24; }
+  /* 熱い条件の演出(パチンコの信頼度の色: 青<緑<赤<金<虹) */
+  @keyframes fxGlow { 0%,100% { filter:brightness(1); } 50% { filter:brightness(1.35); } }
+  @keyframes fxPop { 0% { transform:scale(.2); opacity:0; } 70% { transform:scale(1.25); opacity:1; } 100% { transform:scale(1); opacity:1; } }
+  @keyframes fxCut { 0% { transform:translateX(120%) skewX(-10deg); opacity:0; } 65% { transform:translateX(-3%) skewX(-10deg); opacity:1; }
+                     100% { transform:translateX(0) skewX(-10deg); opacity:1; } }
+  @keyframes fxFlash { 0% { opacity:0; } 8% { opacity:.92; } 100% { opacity:0; visibility:hidden; } }
+  @keyframes fxShake { 0%,100% { transform:translateX(0); } 20% { transform:translateX(-3px) rotate(-2deg); } 40% { transform:translateX(3px) rotate(2deg); }
+                       60% { transform:translateX(-2px); } 80% { transform:translateX(2px); } }
+  @keyframes fxShine { 0% { left:-60%; } 60%,100% { left:130%; } }
+  @keyframes fxRainbow { 0% { background-position:0% 50%; } 100% { background-position:200% 50%; } }
+  @keyframes fxSlide { 0% { background-position:0 0; } 100% { background-position:44px 44px; } }
+  .hb { display:inline-block; border-radius:50%; vertical-align:middle; flex:0 0 auto; }
+  .hb.white { background:radial-gradient(circle at 35% 30%,#fff 0 14%,#d8dde5 45%,#8d96a3); }
+  .hb.pre { background:transparent; border:2px dashed #4b5563; box-sizing:border-box; }
+  .hb.blue { background:radial-gradient(circle at 35% 30%,#fff 0 12%,#4fb3ff 45%,#174a9c); box-shadow:0 0 6px #38aaff; animation:fxGlow 1.8s infinite; }
+  .hb.green { background:radial-gradient(circle at 35% 30%,#fff 0 12%,#4ade80 45%,#11632f); box-shadow:0 0 7px #22c55e; animation:fxGlow 1.5s infinite; }
+  .hb.red { background:radial-gradient(circle at 35% 30%,#fff 0 12%,#ff5a4f 45%,#9e0d14); box-shadow:0 0 9px #ff3b3b; animation:fxGlow 1.1s infinite; }
+  .hb.gold { background:radial-gradient(circle at 35% 30%,#fff 0 12%,#ffe27a 40%,#b8860b 80%,#6e4c00); box-shadow:0 0 11px #ffc400; animation:fxGlow .9s infinite; }
+  .hb.rainbow { background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.95) 0 10%,transparent 38%), conic-gradient(#ff3b3b,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b);
+               box-shadow:0 0 0 2px #fff, 0 0 14px 4px rgba(255,255,255,.8); animation:fxMyst 2s linear infinite; }
+  .fxb { display:inline-flex; align-items:center; gap:4px; padding:2px 8px 2px 3px; border-radius:999px; font-weight:800; font-size:.78rem;
+         background:#0d1219; border:1px solid #2a3342; white-space:nowrap; margin:1px 3px 1px 0; }
+  .fxw { font-weight:900; }
+  .fxw.blue { color:#5cbcff; } .fxw.green { color:#4ade80; } .fxw.red { color:#ff4d4d; text-shadow:0 0 6px rgba(255,60,60,.7); }
+  .fxw.gold { background:linear-gradient(180deg,#fff7c2,#ffd54a 45%,#c98a00 55%,#ffe58a); -webkit-background-clip:text; background-clip:text; color:transparent;
+              filter:drop-shadow(0 0 3px rgba(255,200,0,.8)); }
+  .fxw.rainbow { background:linear-gradient(90deg,#ff3b3b,#ff9f1a,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
+               -webkit-text-stroke:.6px #000; filter:drop-shadow(0 0 4px rgba(255,255,255,.8)); animation:fxRainbow 2s linear infinite; }
+  .fxw.gold, .fxw.rainbow { text-shadow:none !important; }
+  .fxw.rainbow.big { -webkit-text-stroke:1.2px #000; }
+  .fxw.big { font-size:2rem; letter-spacing:.06em; display:inline-block; }
+  .fxcut.red .fxw.big, .fxcut.gold .fxw.big, .fxcut.rainbow .fxw.big { animation:fxShake .55s ease-in-out infinite; }
+  .fxcut.rainbow .fxw.big { animation:fxShake .55s ease-in-out infinite, fxRainbow 2s linear infinite; }
+  .fxseq { margin:6px 0 14px; }
+  .fxsteps { display:flex; gap:6px; margin-bottom:6px; }
+  .fxsteps .st { padding:3px 10px; border-radius:6px; font-size:.75rem; font-weight:900; color:#fff; background:#1f2733; border:1px solid #3a4556;
+                 animation:fxPop .3s ease-out both; }
+  .fxsteps .st.blue { background:#1f5fbf; } .fxsteps .st.green { background:#15803d; } .fxsteps .st.red { background:#c4161c; }
+  .fxsteps .st.gold { background:linear-gradient(180deg,#ffe27a,#b8860b); color:#3b2600; }
+  .fxsteps .st.rainbow { background:linear-gradient(90deg,#ff3b3b,#ff9f1a,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b); background-size:200% 100%; color:#fff; text-shadow:0 1px 2px #000; }
+  .fxcut { border-radius:12px; padding:4px; position:relative; overflow:hidden; animation:fxCut .45s cubic-bezier(.2,.9,.3,1.2) both; }
+  .fxcut .in { transform:skewX(10deg); background:rgba(10,14,20,.88); border-radius:9px; padding:10px 16px; color:#fff; text-shadow:0 2px 4px rgba(0,0,0,.6); }
+  .fxcut.blue { background:linear-gradient(135deg,#0b2a5c,#4fb3ff); }
+  .fxcut.green { background:linear-gradient(135deg,#0a3d1d,#4ade80); }
+  .fxcut.red { background:linear-gradient(135deg,#7a0a0f,#ff4d3d); box-shadow:0 0 16px rgba(255,59,59,.6); }
+  .fxcut.gold { background:linear-gradient(135deg,#6e4c00,#ffe27a 40%,#c98a00 60%,#fff2b0); box-shadow:0 0 20px rgba(255,196,0,.7); }
+  .fxcut.rainbow { background:linear-gradient(90deg,#ff3b3b,#ff9f1a,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b); background-size:200% 100%; box-shadow:0 0 24px 4px rgba(255,255,255,.7); animation:fxCut .45s cubic-bezier(.2,.9,.3,1.2) both, fxRainbow 2s linear infinite; }
+  .fxcut::after { content:""; position:absolute; top:0; left:-60%; width:35%; height:100%; pointer-events:none;
+                  background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent); animation:fxShine 2.6s ease-in-out infinite; }
+  @keyframes fxFall0 { 0% { transform:translate(0,-8vh) rotate(0); opacity:1; } 85% { opacity:1; } 100% { transform:translate(-110px,105vh) rotate(-640deg); opacity:0; } }
+  @keyframes fxFall1 { 0% { transform:translate(0,-8vh) rotate(0); opacity:1; } 85% { opacity:1; } 100% { transform:translate(-40px,105vh) rotate(420deg); opacity:0; } }
+  @keyframes fxFall2 { 0% { transform:translate(0,-8vh) rotate(0); opacity:1; } 85% { opacity:1; } 100% { transform:translate(30px,105vh) rotate(-300deg); opacity:0; } }
+  @keyframes fxFall3 { 0% { transform:translate(0,-8vh) rotate(0); opacity:1; } 85% { opacity:1; } 100% { transform:translate(100px,105vh) rotate(720deg); opacity:0; } }
+  @keyframes fxFlip { 0%,100% { transform:scaleX(1); } 50% { transform:scaleX(.15); } }
+  @keyframes fxSpin { 0% { transform:rotate(0); } 100% { transform:rotate(360deg); } }
+  @keyframes fxIn { 0% { opacity:0; transform:scale(.4) rotate(0); } 100% { opacity:1; transform:scale(1) rotate(40deg); } }
+  .fxconf { position:fixed; inset:0; pointer-events:none; z-index:99998; overflow:hidden; }
+  .fxconf i { position:absolute; top:0; display:block; animation-timing-function:cubic-bezier(.25,.5,.5,1); animation-fill-mode:both; }
+  .fxconf i.k0 { animation-name:fxFall0; } .fxconf i.k1 { animation-name:fxFall1; } .fxconf i.k2 { animation-name:fxFall2; } .fxconf i.k3 { animation-name:fxFall3; }
+  .fxconf i b { display:block; width:100%; height:100%; animation:fxFlip .7s linear infinite; }
+  .fxwrap { position:relative; isolation:isolate; }
+  .fxrays { position:absolute; left:50%; top:50%; width:760px; height:760px; margin:-380px 0 0 -380px; z-index:-1; pointer-events:none; border-radius:50%;
+            -webkit-mask:radial-gradient(circle,#000 0 18%,transparent 62%); mask:radial-gradient(circle,#000 0 18%,transparent 62%);
+            animation:fxIn .6s ease-out both; }
+  .fxrays::before { content:""; position:absolute; inset:0; border-radius:50%;
+                    background:repeating-conic-gradient(rgba(255,70,70,.55) 0 6deg,transparent 6deg 14.4deg,rgba(255,225,0,.55) 14.4deg 20.4deg,transparent 20.4deg 28.8deg,rgba(60,220,130,.55) 28.8deg 34.8deg,transparent 34.8deg 43.2deg,rgba(43,183,255,.55) 43.2deg 49.2deg,transparent 49.2deg 57.6deg,rgba(190,100,255,.55) 57.6deg 63.6deg,transparent 63.6deg 72deg); animation:fxSpin 9s linear infinite; }
+  /* 全画面カットイン: 斜めの帯が右から飛び込み、少し止まって左へ抜ける */
+  @keyframes fxCiBand { 0% { transform:translateX(110%) skewY(-7deg); } 14% { transform:translateX(0) skewY(-7deg); } 80% { transform:translateX(-2%) skewY(-7deg); }
+                        100% { transform:translateX(-115%) skewY(-7deg); } }
+  @keyframes fxCiFace { 0% { transform:translateX(60px) scale(1.25); } 16% { transform:translateX(0) scale(1); } 80% { transform:translateX(-8px) scale(1.03); } 100% { transform:translateX(-8px) scale(1.03); } }
+  @keyframes fxCiWrap { 0%,99% { visibility:visible; } 100% { visibility:hidden; } }
+  @keyframes fxLines { 0% { background-position:0 0; } 100% { background-position:-400px 0; } }
+  .fxci { position:fixed; inset:0; z-index:99997; pointer-events:none; display:flex; align-items:center; overflow:hidden; animation:fxCiWrap 1.7s linear both; }
+  .fxci .band { width:100%; height:190px; position:relative; animation:fxCiBand 1.7s cubic-bezier(.2,.8,.3,1) both; box-shadow:0 0 0 4px rgba(255,255,255,.85), 0 10px 40px rgba(0,0,0,.7); }
+  .fxci .band::before { content:""; position:absolute; inset:0; opacity:.5; animation:fxLines .35s linear infinite;
+                        background:repeating-linear-gradient(90deg,transparent 0 22px,rgba(255,255,255,.55) 22px 25px,transparent 25px 61px,rgba(255,255,255,.3) 61px 63px); }
+  .fxci .row { position:relative; height:100%; display:flex; align-items:center; gap:26px; padding:0 8%; transform:skewY(7deg); }
+  .fxci .face { width:138px; height:166px; border-radius:10px; overflow:hidden; border:4px solid #fff; box-shadow:0 6px 22px rgba(0,0,0,.6);
+                background:#1f2733; flex:0 0 auto; animation:fxCiFace 1.7s ease-out both; display:flex; align-items:center; justify-content:center; }
+  .fxci .face img { width:100%; height:100%; object-fit:cover; }
+  .fxci .nm { color:#fff; font-size:2.6rem; font-weight:900; letter-spacing:.08em; text-shadow:0 3px 0 #000, 0 0 14px rgba(0,0,0,.8); line-height:1.15; }
+  .fxci .sub { color:#fff; font-size:1rem; font-weight:800; opacity:.9; text-shadow:0 2px 4px #000; }
+  .fxci.blue .band { background:linear-gradient(90deg,#0b2a5c,#1f6fd1 50%,#0b2a5c); }
+  .fxci.green .band { background:linear-gradient(90deg,#0a3d1d,#16a34a 50%,#0a3d1d); }
+  .fxci.red .band { background:linear-gradient(90deg,#5a0508,#e0262c 50%,#5a0508); }
+  .fxci.gold .band { background:linear-gradient(90deg,#5c3d00,#e0a800 35%,#fff0a0 50%,#e0a800 65%,#5c3d00); }
+  .fxci.rainbow .band { background:linear-gradient(90deg,#ff3b3b,#ff9f1a,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b); background-size:200% 100%; box-shadow:0 0 0 5px #fff, 0 0 40px 10px rgba(255,255,255,.7); animation:fxCiBand 1.7s cubic-bezier(.2,.8,.3,1) both, fxRainbow 2s linear infinite; }
+  .fxci.rainbow .nm { -webkit-text-stroke:1px #000; }
+  /* 開幕の演出ステージ: 大時計 → スリット → 文字ストック の順に場面が切り替わる */
+  @keyframes fxScene { 0% { opacity:0; } 8% { opacity:1; } 88% { opacity:1; } 100% { opacity:0; visibility:hidden; } }
+  @keyframes fxSceneStay { 0% { opacity:0; } 100% { opacity:1; } }
+  @keyframes fxHand { 0% { transform:rotate(0); } 100% { transform:rotate(360deg); } }
+  @keyframes fxBoatGo { 0% { transform:translateX(-620px); } 100% { transform:translateX(0); } }
+  @keyframes fxDim { 0% { opacity:0; } 100% { opacity:.35; } }
+  .fxstage { position:relative; height:168px; margin:6px 0 10px; border-radius:14px; overflow:hidden;
+             background:radial-gradient(ellipse at 50% 120%,#13324f,#070b12 70%); border:1px solid #232a36; }
+  .fxstage .sc { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:28px; animation:fxScene 1s linear both; }
+  .fxstage .sc.stay { animation-name:fxSceneStay; animation-duration:.3s; }
+  .fxstage .lbl { position:absolute; left:12px; top:8px; font-size:.72rem; font-weight:800; color:#8b97a8; letter-spacing:.15em; }
+  .fxclock { width:128px; height:128px; border-radius:50%; position:relative; background:radial-gradient(circle,#fdfdfd 0 62%,#d9dee6 63%);
+             box-shadow:0 0 0 7px #e5e7eb, 0 0 22px 4px rgba(255,255,255,.25); }
+  .fxclock.red { box-shadow:0 0 0 7px #e0262c, 0 0 26px 6px rgba(255,59,59,.7); }
+  .fxclock.gold { box-shadow:0 0 0 7px #ffc400, 0 0 30px 8px rgba(255,196,0,.8); }
+  .fxclock.rainbow { box-shadow:0 0 0 7px #ffd54a, 0 0 34px 10px rgba(255,170,0,.9); }
+  .fxclock .tk { position:absolute; left:50%; top:4px; width:3px; height:10px; margin-left:-1.5px; background:#333; transform-origin:50% 60px; }
+  .fxclock .hd { position:absolute; left:50%; bottom:50%; width:5px; height:54px; margin-left:-2.5px; background:#e0262c; border-radius:3px;
+                 transform-origin:50% 100%; animation:fxHand 1.1s linear both; }
+  .fxclock .ctr { position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px; border-radius:50%; background:#222; }
+  .fxgo { font-size:2.6rem; font-weight:900; letter-spacing:.1em; color:#fff; text-shadow:0 0 14px rgba(255,255,255,.7); animation:fxPop .3s ease-out both; }
+  .fxslit { position:relative; width:88%; height:118px; margin-top:-14px; }
+  .fxslit .ln { position:absolute; top:-6px; bottom:-6px; left:72%; border-left:3px dashed rgba(255,255,255,.55); }
+  .fxslit .bt { position:absolute; height:18px; width:58px; border-radius:3px 12px 12px 3px; font-size:.75rem; font-weight:900; line-height:18px;
+                text-align:center; animation:fxBoatGo .8s cubic-bezier(.2,.7,.3,1) both; }
+  .fxstock { display:flex; gap:12px; }
+  .fxstock span { width:70px; height:78px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:2.6rem; font-weight:900;
+                  background:#1a2230; color:#3a4556; border:2px solid #2a3342; }
+  .fxstock span.on { color:#fff; background:linear-gradient(180deg,#2a6fd6,#0b2a5c); border-color:#8ccfff; animation:fxPop .3s ease-out both; text-shadow:0 0 8px rgba(255,255,255,.7); }
+  .fxstock.red span.on { background:linear-gradient(180deg,#ff4d3d,#7a0a0f); border-color:#ffb3a8; }
+  .fxstock.gold span.on { background:linear-gradient(180deg,#fff0a0,#e0a800 50%,#8a6000); border-color:#fff3b8; color:#3b2600; text-shadow:0 1px 0 #fff8d0; }
+  .fxstock.rainbow span.on { background:linear-gradient(90deg,#ff3b3b,#ff9f1a,#ffe600,#3ddc84,#2bb7ff,#7a5cff,#ff3bd4,#ff3b3b); background-size:200% 100%; border-color:#fff; color:#fff; -webkit-text-stroke:1.5px #000; animation:fxPop .3s ease-out both, fxRainbow 2s linear infinite;
+                           box-shadow:0 0 14px 3px rgba(255,180,0,.9); }
+  /* ボートレース漫画風: スクリーントーン・集中線・トゲ吹き出し・擬音、1マーク旋回、引き波、実況テロップ */
+  @keyframes fxTurn { 0% { offset-distance:0%; } 100% { offset-distance:100%; } }
+  @keyframes fxSpray { 0% { opacity:0; transform:scale(.3); } 20% { opacity:.95; } 100% { opacity:0; transform:scale(1.8); } }
+  @keyframes fxTicker { 0% { transform:translateX(100%); } 100% { transform:translateX(-110%); } }
+  @keyframes fxOno { 0% { transform:scale(2.4) rotate(-14deg); opacity:0; } 30% { transform:scale(.9) rotate(-8deg); opacity:1; }
+                     40%,100% { transform:scale(1) rotate(-8deg); opacity:1; } }
+  @keyframes fxWave { 0% { background-position:0 0; } 100% { background-position:-120px 0; } }
+  .fxwater { background:repeating-linear-gradient(170deg,rgba(255,255,255,.05) 0 2px,transparent 2px 14px), linear-gradient(180deg,#0d4c7a,#06263f);
+             animation:fxWave 1.2s linear infinite; }
+  .fxturn { position:relative; width:420px; height:150px; }
+  .fxturn .mk { position:absolute; left:278px; top:54px; width:30px; height:30px; border-radius:50%;
+                background:radial-gradient(circle at 35% 30%,#fff 0 10%,#ff8a1f 40%,#b34700); box-shadow:0 0 0 3px rgba(255,255,255,.35), 0 0 14px #ff8a1f; }
+  .fxturn .bo, .fxturn .sp { position:absolute; left:0; top:0; offset-path:path("M 10 30 L 270 30 C 345 30 345 110 270 110 L 40 110"); offset-rotate:auto;
+                             animation:fxTurn 1.1s cubic-bezier(.35,.1,.45,1) both; }
+  .fxturn .bo { width:46px; height:18px; border-radius:3px 12px 12px 3px; font-size:.75rem; font-weight:900; line-height:18px; text-align:center; z-index:2; }
+  .fxturn .sp { width:44px; height:26px; border-radius:50%; background:radial-gradient(ellipse,rgba(255,255,255,.95) 0 25%,rgba(200,235,255,.55) 50%,transparent 70%); }
+  .fxturn .sp i { position:absolute; inset:0; border-radius:50%; background:inherit; animation:fxSpray .5s ease-out infinite; }
+  .fxono { position:absolute; font-weight:900; color:#fff; -webkit-text-stroke:2px #000; paint-order:stroke fill; text-shadow:4px 4px 0 #000;
+           letter-spacing:-.02em; animation:fxOno .5s ease-out both; white-space:nowrap; font-style:italic; }
+  .fxslit .bt::before { content:""; position:absolute; right:100%; top:3px; width:90px; height:12px; border-radius:6px 0 0 6px;
+                        background:linear-gradient(90deg,transparent,rgba(255,255,255,.75)); }
+  .fxtick { position:absolute; left:0; right:0; bottom:0; height:24px; background:rgba(0,0,0,.75); border-top:2px solid #e0262c; overflow:hidden; }
+  .fxtick span { position:absolute; white-space:nowrap; line-height:22px; font-size:.82rem; font-weight:800; color:#fff; animation:fxTicker 2.6s linear both; }
+  .fxtick b { background:#e0262c; padding:0 8px; margin-right:10px; position:relative; z-index:1; }
+  /* 漫画風カットイン */
+  .fxci .band::after { content:""; position:absolute; inset:0; pointer-events:none;
+                       background:radial-gradient(circle,rgba(0,0,0,.32) 1.4px,transparent 1.6px) 0 0/7px 7px; }
+  .fxci .row { z-index:1; }
+  .fxci .bub { display:inline-block; margin-top:6px; background:#fff; color:#000; font-weight:900; font-size:1.45rem; padding:16px 30px;
+               clip-path:polygon(0% 18%,9% 22%,6% 0%,20% 16%,30% 2%,38% 17%,52% 0%,58% 16%,72% 3%,76% 19%,92% 4%,89% 24%,100% 26%,93% 44%,100% 60%,90% 70%,
+                                 98% 92%,80% 82%,72% 100%,60% 84%,48% 98%,38% 83%,24% 100%,20% 82%,4% 94%,9% 72%,0% 62%,6% 44%);
+               filter:drop-shadow(0 0 0 #000); }
+  .fxci .ono2 { right:6%; top:50%; margin-top:-48px; font-size:4.2rem; z-index:2; }
+  .fxci.rainbow .ono2, .fxci.gold .ono2 { font-size:3.3rem; right:3%; margin-top:-70px; }
+  /* PUSHボタンと分岐(ブラックアウト・ガセ・復活)、一覧の「?」保留 */
+  @keyframes fxBlink { 0%,100% { opacity:1; } 50% { opacity:.25; } }
+  @keyframes fxBlack { 0% { opacity:0; visibility:visible; } 8% { opacity:1; } 88% { opacity:1; } 100% { opacity:0; visibility:hidden; } }
+  @keyframes fxTxt { 0% { opacity:0; transform:scale(.8); } 20% { opacity:1; transform:scale(1); } 80% { opacity:1; } 100% { opacity:0; } }
+  @keyframes fxCrack { 0% { opacity:0; transform:scale(.1); } 15% { opacity:1; } 100% { opacity:0; transform:scale(3); } }
+  @keyframes fxPushIn { 0% { opacity:0; visibility:hidden; transform:scale(.3); } 1% { visibility:visible; } 70% { opacity:1; transform:scale(1.15); }
+                        100% { opacity:1; visibility:visible; transform:scale(1); } }
+  @keyframes fxPushGlow { 0%,100% { box-shadow:0 0 0 6px #fff, 0 0 18px 6px rgba(255,59,59,.6); } 50% { box-shadow:0 0 0 6px #fff, 0 0 36px 14px rgba(255,59,59,1); } }
+  @keyframes fxMyst { 0% { filter:hue-rotate(0deg); } 100% { filter:hue-rotate(360deg); } }
+  .fxblink { animation:fxBlink .7s linear infinite !important; }
+  .fxblack { position:fixed; inset:0; background:#000; z-index:99996; pointer-events:none; display:flex; align-items:center; justify-content:center;
+             animation-name:fxBlack; animation-timing-function:linear; animation-fill-mode:both; }
+  .fxblack span { position:absolute; color:#fff; font-weight:900; font-size:4rem; letter-spacing:.1em; }
+  .fxblack .t1 { animation-name:fxTxt; animation-fill-mode:both; }
+  .fxblack .t2 { font-size:5rem; color:#fff; -webkit-text-stroke:2px #e0262c; text-shadow:0 0 30px #ff3b3b;
+                 animation:fxPop .3s ease-out both, fxShake .5s ease-in-out .3s infinite; animation-delay:inherit; }
+  .fxblack .crack { position:absolute; width:300px; height:300px; border-radius:50%; background:radial-gradient(circle,#fff 0 20%,rgba(255,215,64,.6) 45%,transparent 70%);
+                    animation:fxCrack .6s ease-out both; }
+  .st-key-fxpush { display:flex; justify-content:center; padding:6px 0 14px; animation:fxPushIn .4s ease-out both; }
+  .st-key-fxpush button { width:140px !important; height:140px; border-radius:50% !important; border:none !important; color:#fff !important;
+                          background:radial-gradient(circle at 35% 28%,#ffb3a8 0 10%,#ff3b30 40%,#9e0d14 85%) !important; animation:fxPushGlow 1s ease-in-out infinite; }
+  .st-key-fxpush button p { font-size:2rem !important; font-weight:900 !important; letter-spacing:.06em; text-shadow:0 2px 0 #5a0508; }
+  .hb.myst { background:radial-gradient(circle at 35% 30%,#fff 0 10%,#a9b3c4 40%,#3a4250 90%); position:relative; animation:fxGlow 1.4s infinite;
+             box-shadow:0 0 8px rgba(200,210,230,.6); }
+  .hb.myst::after { content:"?"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:900;
+                    font-size:.75em; text-shadow:0 1px 2px #000; }
+  /* フェイク: ボタンが揺れて金に変わる / 文字ストックの次の1文字が点きかけて割れる */
+  @keyframes fxTry { 0% { opacity:.4; transform:scale(1); } 25% { opacity:1; transform:scale(1.2); background:#ffe27a; color:#3b2600; }
+                     45% { transform:translateX(-4px) rotate(-6deg); } 55% { transform:translateX(4px) rotate(6deg); }
+                     70% { opacity:1; transform:scale(1.05); background:#ffe27a; color:#3b2600; } 100% { opacity:.4; transform:scale(.92); } }
+  @keyframes fxBreak { 0% { opacity:0; transform:scale(2); } 100% { opacity:1; transform:scale(1); } }
+  .fxstock span.try { position:relative; animation:fxTry 1s ease-out both; }
+  .fxstock span.try i { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-style:normal;
+                        color:#ff3b3b; font-size:3.4rem; text-shadow:0 0 6px #000; animation:fxBreak .2s ease-out both; }
+  .fxsurge { position:absolute; font-size:1.5rem; right:3%; top:6px; }
+  /* 漫画書体: 叫び・擬音は極太ゴシック、セリフはアンチック体 */
+  .fxono, .fxw.big, .fxgo, .fxblack span, .fxstock span, .fxsteps .st, .fxci .nm, .st-key-fxpush button p {
+    font-family:'Dela Gothic One','Hiragino Kaku Gothic StdN','Yu Gothic',sans-serif !important; font-weight:400 !important; font-style:normal; }
+  .fxono { transform-origin:center; }
+  .fxci .bub, .fxci .sub, .fxtick span { font-family:'Zen Antique','Hiragino Mincho ProN','Yu Mincho',serif !important; }
+  .fxci .bub { font-size:1.6rem; }
+  .fxflash { position:fixed; inset:0; background:#fff; pointer-events:none; z-index:99999; animation:fxFlash .9s ease-out both; }
 </style>""", unsafe_allow_html=True)
 
 
@@ -276,6 +474,221 @@ def form_cell(f10):
             return (f'{face_svg(lab, light, col)} <span style="color:{col};font-weight:700">{lab}</span>'
                     f'<br><span style="font-size:.7rem;color:#8b97a8">平均{float(f10):.2f}着</span>', "l", "")
     return ("—", "", "")
+
+
+# ---- 熱い条件の演出 ----
+# 平和島・多摩川 2023-11〜2026-12 の約13,500レースで決めた条件と、そのときの1着率(%)。展示タイムが6艇そろったレースだけ判定する。
+# 1号艇  虹: 全国勝率1位 + 展示1位 + 平均ST1位 + 他にA1がいない(87%) / 赤: A1級 + 展示1位 + 平均STが2〜4号艇より速い(75%)
+#        青: 全国勝率1位 + 展示1〜2位(68%)   (上の段階に当てはまるときは上の段階)
+# 2〜6号艇 赤: 全国勝率1位 + 1号艇より展示0.1秒以上速い
+#          青: 絶好調(直近10走2.5着以内) + 展示1位、または 2号艇が一周1位で2位に0.4秒以上差(多摩川)
+# 見た目はパチンコの「信頼度の色」に合わせ、条件ごとの1着率で色を決める(青<緑<赤<金<虹)。虹は確定ではなく、1着率85%以上
+FX_RATE = {1: {"rainbow": 87, "red": 75, "blue": 68}, 2: {"red": 46, "blue": 27}, 3: {"red": 47, "blue": 30},
+           4: {"red": 39, "blue": 26}, 5: {"red": 27, "blue": 21}, 6: {"red": 16, "blue": 12}}
+FX_COLORS = [(85, "rainbow", "超激アツ", 5), (70, "gold", "激アツ", 5), (40, "red", "熱", 4), (25, "green", "好機", 3), (0, "blue", "チャンス", 2)]
+
+
+def fx_color(rate):
+    """1着率(%) -> (色, 文字, ステップ数)"""
+    for lo, col, word, step in FX_COLORS:
+        if rate >= lo:
+            return col, word, step
+FX_BASE = {1: 49, 2: 16, 3: 14, 4: 11, 5: 7, 6: 3}   # 普段の1着率(%)
+FX_WHY = {(1, "rainbow"): "全国勝率1位・展示1位・平均ST1位・他にA1なし", (1, "red"): "A1級・展示1位・平均STが2〜4号艇より速い",
+          (1, "blue"): "全国勝率1位・展示1〜2位", "red": "全国勝率1位・1号艇より展示0.1秒以上速い", "blue": "絶好調・展示1位", "lap": "一周タイムが断トツ(2位に0.4秒以上差)"}
+
+
+def hot_eval(bb, nat):
+    """bb: 1レース6艇(B の行)、nat: 艇 -> 全国勝率。戻り値: [(艇, 1着率%, 理由)] を1着率の高い順に。展示が6艇そろわなければ空"""
+    if len(bb) != 6:
+        return []
+    x = bb.set_index(bb.boat.astype(int))
+    ex = pd.to_numeric(x.exhibit, errors="coerce")
+    if ex.isna().any():
+        return []
+    nw = pd.Series({b: pd.to_numeric(nat.get(b), errors="coerce") for b in range(1, 7)})
+    stv = pd.to_numeric(x.get("f20_st"), errors="coerce") if "f20_st" in x.columns else pd.Series(np.nan, index=x.index)
+    f10 = pd.to_numeric(x.get("f10"), errors="coerce") if "f10" in x.columns else pd.Series(np.nan, index=x.index)
+    lap = pd.to_numeric(x.get("lap"), errors="coerce") if "lap" in x.columns else pd.Series(np.nan, index=x.index)
+    cls = x["class"].astype(str)
+    nat1 = lambda b: pd.notna(nw[b]) and nw[b] >= nw.max()
+    out = []
+    # 1号艇
+    if nat1(1) and ex[1] <= ex.min() and pd.notna(stv[1]) and stv[1] <= stv.min() and not (cls.drop(1) == "A1").any():
+        out.append((1, "rainbow", FX_WHY[(1, "rainbow")]))
+    elif cls[1] == "A1" and ex[1] <= ex.min() and pd.notna(stv[1]) and stv[[2, 3, 4]].notna().all() and stv[1] < stv[[2, 3, 4]].min():
+        out.append((1, "red", FX_WHY[(1, "red")]))
+    elif nat1(1) and (ex < ex[1]).sum() <= 1:
+        out.append((1, "blue", FX_WHY[(1, "blue")]))
+    # 2〜6号艇
+    lap_ok = lap.notna().sum() == 6
+    lap_gap = (np.sort(lap.values)[1] - np.sort(lap.values)[0]) if lap_ok else np.nan
+    for b in range(2, 7):
+        if nat1(b) and ex[1] - ex[b] >= 0.1 - 1e-9:
+            out.append((b, "red", FX_WHY["red"]))
+        elif pd.notna(f10[b]) and f10[b] <= 2.5 and ex[b] <= ex.min():
+            out.append((b, "blue", FX_WHY["blue"]))
+        elif b == 2 and lap_ok and lap[2] <= lap.min() and lap_gap >= 0.4:
+            out.append((b, "blue", FX_WHY["lap"]))
+    out = [(b, FX_RATE[b][t], why) for b, t, why in out]
+    return sorted(out, key=lambda t: (-t[1], t[0]))
+
+
+def fx_ball(col, title="", size=18):
+    """保留玉。col: blue/green/red/gold/rainbow、None なら通常(白)、"pre" なら展示前(点線)"""
+    cls = col or "white"
+    fs = f";font-size:{size * .9:.0f}px" if cls == "myst" else ""
+    return f'<span class="hb {cls}" title="{title}" style="width:{size}px;height:{size}px{fs}"></span>'
+
+
+def fx_badge(b, rate):
+    col, word, _ = fx_color(rate)
+    return f'<span class="fxb {col}">{fx_ball(col, size=14)}<span class="fxw {col}">{word}</span> {b}号艇 {rate}%</span>'
+
+
+FX_SAY = {"blue": "いくぞ!", "green": "チャンスだ!", "red": "ここで決める!", "gold": "もらった!", "rainbow": "負ける気がしない!!"}
+FX_ONO = {"blue": "ザッ!", "green": "ザザッ!", "red": "ドドドッ!!", "gold": "ドドドドッ!!", "rainbow": "ゴゴゴゴゴ!!"}   # カットインの擬音
+FX_CI_SEC = 1.7   # 全画面カットインの長さ(秒)。CSS の .fxci と合わせる
+
+
+def fx_cutin(b, rate, name="", regno="", delay=0.0):
+    """全画面カットイン: 選手の写真・名前・セリフが斜めの帯で横切る"""
+    col = fx_color(rate)[0]
+    img = (f'<img src="https://www.boatrace.jp/racerphoto/{regno}.jpg" alt="" onerror="this.style.display=\'none\'">'
+           if SHOW_PHOTO and str(regno).isdigit() else "")
+    big = f'<span style="position:absolute;font-size:5rem;font-weight:900;color:{"#1a1a1a" if b in (1, 5) else "#fff"}">{b}</span>'   # 写真がないときは艇番
+    face = (f'<div class="face" style="animation-delay:{delay:.2f}s;background:{BOAT[b - 1]};position:relative">{big}'
+            f'{img.replace("<img ", "<img style=" + chr(34) + "position:relative" + chr(34) + " ")}</div>')
+    d = f"animation-delay:{delay:.2f}s"
+    return (f'<div class="fxci {col}" style="{d}"><div class="band" style="{d}"><div class="row">{face}'
+            f'<div><div class="sub">{b}号艇　1着率 {rate}%</div><div class="nm">{name}</div><div class="bub">{FX_SAY[col]}</div></div>'
+            f'</div><span class="fxono ono2" style="animation-delay:{delay + .25:.2f}s">{FX_ONO[col]}</span></div></div>')
+
+
+def fx_banner(b, rate, why, name="", delay=0.0, cut=0.0):
+    """ステップアップ予告 → (全画面カットイン) → パネル の順に出る演出。delay: 開始を遅らせる秒数、cut: カットインに使う秒数"""
+    col, word, step = fx_color(rate)
+    steps = "".join(f'<span class="st{" " + col if i == step else ""}" style="animation-delay:{delay + i * .35:.2f}s">STEP{i}</span>'
+                    for i in range(1, step + 1))
+    t_cut = delay + step * .35 + .25 + cut
+    flash = f'<div class="fxflash" style="animation-delay:{t_cut - cut:.2f}s"></div>' if col == "rainbow" else ""   # 光ってからカットイン
+    rays = f'<div class="fxrays" style="animation-delay:{t_cut:.2f}s"></div>' if col == "rainbow" else ""
+    return (f'<div class="fxseq">{flash}<div class="fxsteps">{steps}</div><div class="fxwrap">{rays}'
+            f'<div class="fxcut {col}" style="animation-delay:{t_cut:.2f}s"><div class="in">'
+            f'<b class="fxw {col} big">{word}!!</b>　{chip(b)} <b style="font-size:1.1rem">{b}号艇 {name}</b>'
+            f'<br><span style="font-size:.85rem">1着率 <b style="font-size:1.3rem">{rate}%</b>(普段 {FX_BASE[b]}%)　条件: {why}</span>'
+            f'</div></div></div></div>')
+
+
+FX_STOCK = {"blue": 1, "green": 2, "red": 3, "gold": 4, "rainbow": 4}   # 文字ストックで点く文字の数
+FX_GLOW = {"blue": "#38aaff", "green": "#22c55e", "red": "#ff3b3b", "gold": "#ffc400", "rainbow": "#ffffff"}
+
+
+# 予告とフェイクの出やすさ(熱さごと)。低い色でも出るのでフェイクになる。値はレースごとに固定の乱数で決める
+FX_ODDS = {            # 青    緑    赤    金    虹
+    "surge":  dict(blue=.10, green=.20, red=.35, gold=.60, rainbow=.85),   # スリットで1艇だけ飛び出す
+    "clock":  dict(blue=.05, green=.10, red=.20, gold=.50, rainbow=.70),   # 大時計の縁が金に光る
+    "button": dict(blue=.03, green=.08, red=.20, gold=.60, rainbow=1.0),   # PUSHボタンが金
+    "black":  dict(blue=.10, green=.20, red=.40, gold=1.0, rainbow=1.0),   # PUSH後のブラックアウト(青・緑はガセ)
+    "try":    dict(blue=.30, green=.30, red=.40, gold=0.0, rainbow=0.0),   # 文字ストックの次の1文字が点きかけて割れる
+}
+
+
+def fx_plan(col, seed):
+    """このレースで出す予告・フェイクを決める(同じレースなら毎回同じ)"""
+    rnd = np.random.default_rng(seed)
+    return {k: bool(rnd.random() < v[col]) for k, v in FX_ODDS.items()}
+
+
+def fx_stage(hot, stv, names=None, plan=None):
+    """PUSH前の開幕ステージ(大時計 → スリット → 1マーク → ボタンを押せ)。熱さ(色)はまだ見せない。
+    hot: hot_eval の結果、stv: 艇 -> 平均ST、names: 艇 -> 選手名。戻り値: (html, PUSHボタンを出す秒)"""
+    b0 = hot[0][0]
+    name0 = (names or {}).get(b0, "")
+    T1, T2, T3 = 1.5, 1.3, 1.5   # 大時計・スリット・1マークの場面の長さ
+    W = "#ffffff"                # PUSH前は、どの艇も白く光らせるだけ
+    plan = plan or {}
+    # 1) 大時計: 針が1周して START
+    ticks = "".join(f'<div class="tk" style="transform:rotate({a}deg)"></div>' for a in range(0, 360, 30))
+    clock = (f'<div class="sc" style="animation-duration:{T1}s"><div class="fxclock{' gold' if plan.get('clock') else ''}">{ticks}<div class="hd"></div><div class="ctr"></div></div>'
+             f'<div class="fxgo" style="animation-delay:1.1s">START!</div><span class="lbl">大時計</span></div>')
+    # 2) スリット: 平均STが速い艇ほど前。熱い艇は光ってさらに前へ
+    sv = pd.Series({b: stv.get(b) for b in range(1, 7)}, dtype=float)
+    sv = sv.fillna(sv.mean() if sv.notna().any() else .17)
+    hotb = {b for b, _, _ in hot}
+    boats = []
+    for b in range(1, 7):
+        left = 72 - 6 - min(max((sv[b] - sv.min()) * 260, 0), 24) + (5 if b in hotb else 0)   # 舳先がスリットの線のあたりに来る位置(%)
+        if b == b0 and plan.get("surge"):   # 飛び出し予告: 1艇だけ大きく前へ
+            left = 72 + 4
+        glow = f";box-shadow:0 0 12px 4px {W}" if b in hotb else ""
+        boats.append(f'<div class="bt" style="top:{(b - 1) * 20}px;left:{left:.1f}%;background:{BOAT[b - 1]};'
+                     f'color:{"#1a1a1a" if b in (1, 5) else "#fff"};animation-delay:{T1 + .1 + (b - 1) * .03:.2f}s{glow}">{b}</div>')
+    fast = int(sv.idxmin())
+    tick = (f'<div class="fxtick" style="animation:fxScene {T2 + T3:.2f}s linear {T1}s both"><span style="animation-delay:{T1 + .1:.2f}s;animation-duration:{T2 + T3:.2f}s"><b>実況</b>'
+            f'スタートしました! {fast}号艇が好スタート! {b0}号艇 {name0}、{"インから先マイ!" if b0 == 1 else "一気に攻める!"}</span></div>')
+    surge = (f'<span class="fxono fxsurge" style="animation-delay:{T1 + .7:.2f}s">{b0}号艇 伸びる!!</span>' if plan.get("surge") else "")
+    slit = (f'<div class="sc fxwater" style="animation:fxScene {T2}s linear {T1}s both, fxWave 1.2s linear infinite"><div class="fxslit"><div class="ln"></div>{"".join(boats)}</div>'
+            f'{surge}<span class="lbl">スリット</span></div>')
+    # 3) 1マーク: 上から見た旋回。熱い艇が水しぶきを上げて全速ターン
+    tb = T1 + T2
+    sprays = "".join(f'<div class="sp" style="opacity:{1 - k * .1:.2f};animation-delay:{tb + .15 + k * .035:.3f}s"><i style="animation-delay:{k * .07:.2f}s"></i></div>' for k in range(1, 9))
+    turn = (f'<div class="sc fxwater" style="animation:fxScene {T3}s linear {tb:.2f}s both, fxWave 1.2s linear infinite"><div class="fxturn"><div class="mk"></div>{sprays}'
+            f'<div class="bo" style="background:{BOAT[b0 - 1]};box-shadow:0 0 12px 4px {W};animation-delay:{tb + .15:.2f}s"></div>'
+            f'<span class="fxono" style="left:300px;top:6px;font-size:1.9rem;animation-delay:{tb + .7:.2f}s">{"全速ターン!!" if b0 == 1 else "まくった!!" if b0 >= 3 else "差した!!"}</span>'
+            f'</div><span class="lbl">1周1マーク</span></div>')
+    # 4) ボタンを押せ(このあと PUSH ボタンが出る)
+    t4 = T1 + T2 + T3
+    push = (f'<div class="sc stay" style="animation-delay:{t4:.2f}s"><span class="fxono fxblink" style="position:static;font-size:2.4rem">ボタンを押せ!!</span>'
+            f'<span class="lbl">？？？</span></div>')
+    return f'<div class="fxstage">{clock}{slit}{turn}{push}{tick}</div>', t4 + .2
+
+
+def fx_stock(b0, col, delay=0.0, fail=False):
+    """文字ストック: 熱いほど多く点く。全部そろえば金/虹。fail: 次の1文字が点きかけて割れる(フェイク)。戻り値: (html, 長さ秒)"""
+    word = "逃げ切り" if b0 == 1 else "一着奪取"
+    n_on = FX_STOCK[col]
+    fail = fail and n_on < 4
+
+    def one(i, c):
+        if i < n_on:
+            return f'<span class="on" style="animation-delay:{delay + .25 + i * .35:.2f}s">{c}</span>'
+        if fail and i == n_on:
+            t = delay + .25 + n_on * .35 + .2
+            return f'<span class="try" style="animation-delay:{t:.2f}s">{c}<i style="animation-delay:{t + .7:.2f}s">×</i></span>'
+        return f'<span>{c}</span>'
+    chars = "".join(one(i, c) for i, c in enumerate(word))
+    return (f'<div class="fxstage" style="height:120px"><div class="sc stay" style="animation-delay:{delay:.2f}s">'
+            f'<div class="fxstock {col if col in ("red", "gold", "rainbow") else ""}">{chars}</div>'
+            f'<span class="lbl">文字ストック {n_on}/4</span></div></div>'), .25 + n_on * .35 + .3 + (1.1 if fail else 0)
+
+
+def fx_branch(col, plan):
+    """PUSH後の分岐。ブラックアウトは FX_ODDS["black"] の割合(青・緑で出たらガセ)。虹はブラックアウト → ガセ → 復活。
+    戻り値: (html, 長さ秒, 分岐名)"""
+    if not plan.get("black"):
+        return "", 0.0, "そのまま"
+    if col != "rainbow":
+        return ('<div class="fxblack" style="animation-duration:1.3s"><span class="t1" style="animation-duration:1.3s">!?</span></div>'), 1.3, "ブラックアウト"
+    return ('<div class="fxblack" style="animation-duration:2.6s">'
+            '<span class="t1" style="animation-duration:1.3s">……</span>'
+            '<span class="t2" style="animation-delay:1.3s">まだだッ!!</span>'
+            '<div class="crack" style="animation-delay:1.3s"></div></div>'), 2.6, "ガセ→復活"
+
+
+def fx_confetti(delay=0.0, n=90):
+    """虹色の紙吹雪と金のコインが降る(1回だけ)。st.balloons の代わり"""
+    rnd = np.random.default_rng(7)
+    gold = "linear-gradient(135deg,#fff6c0,#ffd54a 40%,#b8860b 70%,#ffe58a)"
+    kinds = [(gold, "2px", 9, 15), (gold, "2px", 7, 12), ("#fff", "2px", 7, 11), ("#ff3b3b", "2px", 7, 11), ("#2bb7ff", "2px", 7, 11), ("#3ddc84", "2px", 7, 11), ("#b45cff", "2px", 7, 11),
+             ("radial-gradient(circle at 35% 30%,#fff 0 12%,#ffd54a 40%,#a87400)", "50%", 15, 15)]   # 最後はコイン
+    out = []
+    for _ in range(n):
+        bg, rad, w, h = kinds[rnd.integers(len(kinds))]
+        out.append(f'<i class="k{rnd.integers(4)}" style="left:{rnd.uniform(0, 100):.1f}%;width:{w}px;height:{h}px;'
+                   f'animation-duration:{rnd.uniform(2.4, 4.2):.2f}s;animation-delay:{delay + rnd.uniform(0, 1.6):.2f}s">'
+                   f'<b style="background:{bg};border-radius:{rad};animation-duration:{rnd.uniform(.4, 1.1):.2f}s"></b></i>')
+    return f'<div class="fxconf">{"".join(out)}</div>'
 
 
 def kata(mx):
@@ -1073,6 +1486,10 @@ st.markdown('<div class="hero"><h1>🚤 ボートレース予想</h1><p>平和�
 
 c1, c2 = st.columns([1, 2])
 qp = st.query_params
+# 演出モード(熱い条件の演出)の on/off。リンクで開き直しても残るよう、off のときは URL に fx=0 を付ける
+if "fx_on" not in st.session_state:
+    st.session_state["fx_on"] = qp.get("fx") != "0"
+FXQ = "" if st.session_state["fx_on"] else "&amp;fx=0"
 try:
     q_default = dt.date.fromisoformat(qp.get("d", ""))
 except ValueError:
@@ -1109,16 +1526,16 @@ races = sorted({k[1] for k in bent if k[0] == venue})
 if qp.get("p"):
     _rr, _pb = qp.get("race", ""), qp.get("b", "")
     if _rr.isdigit():
-        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={_rr}" target="_self">← {NAMES[venue]} {_rr}R に戻る</a>', unsafe_allow_html=True)
+        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={_rr}{FXQ}" target="_self">← {NAMES[venue]} {_rr}R に戻る</a>', unsafe_allow_html=True)
     else:
-        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}" target="_self">← レース一覧に戻る</a>', unsafe_allow_html=True)
+        st.markdown(f'<a class="rl" href="?d={date_iso}&amp;v={venue}{FXQ}" target="_self">← レース一覧に戻る</a>', unsafe_allow_html=True)
     _motor = None
     if _rr.isdigit() and _pb.isdigit():
         _motor = (venue, (bent.get((venue, int(_rr), int(_pb))) or {}).get("motor_no"), date_iso)
         # 同じレースの選手へ切り替え(◀ 前の艇 / 1〜6号艇 / 次の艇 ▶)
         _crew = [(b, bent[(venue, int(_rr), b)]) for b in range(1, 7) if (venue, int(_rr), b) in bent and bent[(venue, int(_rr), b)].get("regno")]
         if len(_crew) >= 2:
-            _href = lambda b, d: f'?d={date_iso}&amp;v={venue}&amp;race={_rr}&amp;p={d["regno"]}&amp;b={b}'
+            _href = lambda b, d: f'?d={date_iso}&amp;v={venue}&amp;race={_rr}&amp;p={d["regno"]}&amp;b={b}{FXQ}'
             _bs = [b for b, _ in _crew]
             _cur = int(_pb) if int(_pb) in _bs else _bs[0]
             _i = _bs.index(_cur)
@@ -1146,9 +1563,14 @@ if ss.get("ctx") != (date_iso, venue):
 data, trained = compute(date_iso, venue, merged_before(date_iso, venue), data_stamp())
 R, B, T, S2, S3 = data["races"], data["boats"], data["tri"], data["second"], data["third"]
 TA = data["tri_all"]   # 3連単120通りすべて(出目入力用)
+# 熱い条件の判定(全レース分)
+HOT = {int(rc): hot_eval(B[B.race == rc].sort_values("boat"),
+                         {b: (bent.get((venue, int(rc), b)) or {}).get("nat_win") for b in range(1, 7)}) for rc in races}
 
 # ---- 表紙(レース一覧) ----
 if ss.get("race") is None:
+    st.toggle("🎰 演出モード(熱い条件が出たレースを光らせる)", value=ss["fx_on"], key="fx_toggle",
+              on_change=lambda: ss.update(fx_on=ss["fx_toggle"]))
     b1, b2 = st.columns([1, 3])
     if b1.button("🔄 全レースの展示タイムを取り込む", width="stretch"):
         with st.spinner("公式サイトから展示タイムを取得中…"):
@@ -1163,18 +1585,44 @@ if ss.get("race") is None:
     b2.caption(f"展示タイム入りのレース: {n_ex}/{len(races)}" + ("" if n_ori is None else f"　／　オリジナル展示入り: {n_ori}/{len(races)}")
                + f"　／　モデルの学習: {trained} まで")
     MXW = B.groupby("race").win.max()
+    EXOK = B.groupby("race").exhibit.apply(lambda s: len(s) == 6 and s.notna().all()).to_dict()
+    if ss["fx_on"]:   # 画面下の保留表示のように、全レースの保留玉を並べる(押すとそのレースへ)
+        _balls = []
+        for rc in races:
+            h = HOT.get(int(rc), [])
+            col = "myst" if h else (None if EXOK.get(int(rc)) else "pre")   # 中身(色・艇)はレースページで PUSH するまで秘密
+            tip = "演出あり" if h else ("通常" if EXOK.get(int(rc)) else "展示前")
+            _balls.append(f'<a href="?d={date_iso}&amp;v={venue}&amp;race={int(rc)}{FXQ}" target="_self" title="{tip}" '
+                          f'style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;text-decoration:none;color:#8b97a8;font-size:.7rem">'
+                          f'{fx_ball(col, tip, 26)}{int(rc)}R</a>')
+        st.markdown('<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:8px 12px;margin:4px 0 8px;'
+                    'background:#0b0f15;border:1px solid #232a36;border-radius:14px"><span style="color:#8b97a8;font-size:.75rem;align-self:center">保留</span>'
+                    + "".join(_balls) + "</div>", unsafe_allow_html=True)
     heads = [("R", True), ("締切", False), ("型(本命の1着%)", False), ("1号艇の1着(%)", False), ("逃げ(%)", False), ("差し(%)", False), ("まくり(%)", False),
              ("まくり差し(%)", False), ("万舟(%)", False), ("逃げやすいスリット(%)", False), ("潮", True), ("潮の判定", True), ("目印", False), ("本命の3連単", False), ("確率(%)", False)]
+    if ss["fx_on"]:
+        heads.insert(1, ("演出", True))
     rows = []
     for _, x in R.iterrows():
         mando_hot = pd.notna(x.mando) and x.mando >= 25
-        rows.append([(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={int(x.race)}" target="_self">{int(x.race)}R</a>', "l race", ""), (x.deadline or "—", "", ""),
+        fxc = [((f'<span class="fxb">{fx_ball("myst", "演出あり", 14)}<span class="fxw" style="color:#e8edf5">演出あり</span></span>' if HOT.get(int(x.race)) else "")
+                or (fx_ball(None, "通常", 14) if EXOK.get(int(x.race)) else fx_ball("pre", "展示前", 14)), "l", "")] if ss["fx_on"] else []
+        rows.append([(f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={int(x.race)}{FXQ}" target="_self">{int(x.race)}R</a>', "l race", ""), *fxc, (x.deadline or "—", "", ""),
                      (f"{kata(MXW[x.race])[0]} ({MXW[x.race]:.0f})", "", kata(MXW[x.race])[1]), (num(x.p1), "", shade(x.p1, 100)),
                      (num(x.p_nige), "", ""), (num(x.p_sashi), "", ""), (num(x.p_makuri), "", ""), (num(x.p_mz), "", ""),
                      (num(x.mando), "hot" if mando_hot else "", ""), (num(x.get("p_slit")), "", ""), (x.tide or "—", "l", ""), (x.tide_judge or "—", "l", ""),
                      (str(int(x.n_tags)), "good" if x.n_tags > 0 else "", ""), (combo_html(x.top_combo), "", ""), (num(x.top_prob, "{:.1f}"), "", "")])
     st.markdown(html_table(heads, rows), unsafe_allow_html=True)
     st.caption("レース名(1R, 2R …)を押すと、そのレースの詳細ページに移ります。")
+    if ss["fx_on"]:
+        fold_note("演出: 過去の平和島・多摩川(約13,500レース)で、1着率が大きく上がった条件に当てはまった艇を光らせます。展示タイムが6艇そろったレースだけ判定します(点線の玉は展示前)。"
+                  "一覧では「?」の玉だけで、どの艇・どの色かは、レースページで PUSH ボタンを押すまで分かりません。押したあとは、熱いほどブラックアウトや復活の分岐に進みます。",
+                  "色はパチンコの信頼度の順で、そのときの1着率で決めています: 青 チャンス(25%未満) < 緑 好機(25〜39%) < 赤 熱(40〜69%) < 金 激アツ(70〜84%) < 虹 超激アツ(85%以上)。"
+                  "虹でも確定ではなく、10回に1〜2回は負けます。詳細ページでは、STEPの数が多いほど熱いです。",
+                  "1号艇 — 虹: 全国勝率1位・展示1位・平均ST1位・他にA1がいない(87%) / 金: A1級・展示1位・平均STが2〜4号艇より速い(75%) / 赤: 全国勝率1位・展示1〜2位(68%)。普段は49%。",
+                  "2〜6号艇 — 全国勝率1位・1号艇より展示0.1秒以上速い(2・3号艇 赤 約46% / 4・5号艇 緑 27〜39% / 6号艇 青 16%) / "
+                  "絶好調(直近10走2.5着以内)・展示1位、または2号艇の一周タイムが断トツ(2位に0.4秒以上差、多摩川)(青〜緑 12〜30%)。1着率は普段の2〜5倍です。",
+                  "出る頻度(1場の1日、過去1,141日の平均): 虹 0.16回 / 金 0.31回 / 赤 1.3回 / 緑 1.2回 / 青 0.7回。", label="演出の条件")
     fold_note("型: 本命(1着確率が最も高い艇)の確率が、55%以上なら「明確」、35%未満なら「混戦」。混戦は、点数が増えて回収率も上がりにくいので、見送りも選択肢です。",
          "逃げやすいスリット(%): 各艇の平均STだけから予想した、スリットの形が「逃げやすい形」(内側から順に先行・横一線・1,2が先行・スロー勢が先行・2号艇の壁なし・中へこみ・その他)になる確率。"
                "1着率の計算には使っていない独立した参考値です(検証: 約50〜75%の範囲。高いほど、逃げ率が約43%→61%と上がる傾向。当たりはゆるやか)。", label="表の見方")
@@ -1194,6 +1642,8 @@ if ss.get("race") is None:
                                     ("公式2連率(%)", False), ("走数", False)], mrows), unsafe_allow_html=True)
             st.caption("今節の使用選手: 本日の番組表の、選手(カッコ内は出走するレース)。本日出走しない選手は、直近1週間に、そのモーターを使った選手を、『前日まで』と表示します。")
     st.query_params.clear()
+    if not ss["fx_on"]:
+        st.query_params["fx"] = "0"
     st.stop()
 
 # ---- 詳細ページ ----
@@ -1215,6 +1665,50 @@ if n3.button("次のレース ›", width="stretch", disabled=idx == len(races) 
 st.header(f"{NAMES[venue]} {race}R　締切 {r.deadline or '—'}")
 if r.tide:
     st.caption(f"潮: {r.tide}　→　{r.tide_judge}")
+_hot = HOT.get(int(race), []) if ss["fx_on"] else []
+if _hot:
+    _bb0 = B[B.rid == r.rid]
+    _nm0 = {int(x.boat): str(x["name"]) for _, x in _bb0.iterrows()}
+    _ri0 = racer_index(data_stamp()).drop_duplicates("name", keep="last").set_index("name").regno.to_dict()
+    _rg0 = {int(x.boat): (str(x.regno) if "regno" in _bb0.columns and pd.notna(x.get("regno")) else str(_ri0.get(str(x["name"]), "")))
+            for _, x in _bb0.iterrows()}
+    # 状態: 未(開幕ステージ → PUSHボタン) → push(押した直後: 分岐 → 文字ストック → STEP → カットイン → パネル) → done(結果だけ)
+    _fxk = (date_iso, venue, race)
+    _fst = ss.setdefault("fx_state", {})
+    _col0 = fx_color(_hot[0][1])[0]
+    _plan = fx_plan(_col0, int(date_iso.replace("-", "")) * 100 + int(venue) * 13 + int(race))   # 予告・フェイク(レースごとに固定)
+    if _fst.get(_fxk) is None:
+        _stv = {int(x.boat): pd.to_numeric(x.get("f20_st"), errors="coerce") for _, x in _bb0.iterrows()}
+        _sh, _tp = fx_stage(_hot, _stv, _nm0, _plan)
+        _gold = (" .st-key-fxpush button { background:radial-gradient(circle at 35% 28%,#fffbe0 0 10%,#ffd54a 40%,#a87400 85%) !important; }"
+                 " .st-key-fxpush button p { color:#3b2600; text-shadow:0 1px 0 #fff3b8; }") if _plan["button"] else ""
+        st.markdown(_sh + f"<style>.st-key-fxpush {{ animation-delay:{_tp:.2f}s; }}{_gold}</style>", unsafe_allow_html=True)
+        if st.button("PUSH!", key="fxpush"):
+            _fst[_fxk] = "push"
+            st.rerun()
+    else:
+        _anim = _fst[_fxk] == "push"
+        _fst[_fxk] = "done"   # 演出は押した直後の1回だけ。次からは結果だけ
+        _html = []
+        if _anim:
+            _bh, _dl, _ = fx_branch(_col0, _plan)
+            _html.append(_bh)
+            _sk, _ts = fx_stock(_hot[0][0], _col0, _dl, _plan["try"])
+            _html.append(_sk)
+            _dl += _ts
+            _t0 = _dl
+            for i, (b, p, why) in enumerate(_hot):   # 2艇目以降は、前の演出が終わってから出す
+                cut = FX_CI_SEC if i == 0 else 0.0
+                if cut:
+                    _html.append(fx_cutin(b, p, _nm0.get(b, ""), _rg0.get(b, ""), _dl + fx_color(p)[2] * .35 + .3))
+                _html.append(fx_banner(b, p, why, _nm0.get(b, ""), _dl, cut))
+                _dl += fx_color(p)[2] * .35 + .8 + cut
+            if _col0 == "rainbow":
+                _html.append(fx_confetti(_t0 + fx_color(_hot[0][1])[2] * .35 + .35 + FX_CI_SEC))
+        else:
+            _html.append(fx_stock(_hot[0][0], _col0)[0])
+            _html += [fx_banner(b, p, why, _nm0.get(b, "")) for b, p, why in _hot]
+        st.markdown("".join(_html), unsafe_allow_html=True)
 
 # 展示タイム(取り込み/手入力)
 bb = B[B.rid == r.rid].sort_values("boat")
@@ -1254,7 +1748,7 @@ def name_link(x):
     reg = _reg.get(int(x.boat), "")
     if not reg:
         return str(x["name"])
-    return f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={race}&amp;p={reg}&amp;b={int(x.boat)}" target="_self">{x["name"]}</a>'
+    return f'<a class="rl" href="?d={date_iso}&amp;v={venue}&amp;race={race}&amp;p={reg}&amp;b={int(x.boat)}{FXQ}" target="_self">{x["name"]}</a>'
 
 
 _MR = motor_rank(venue, date_iso, data_stamp())
@@ -1297,7 +1791,9 @@ def rating_cell(x):
 
 
 heads = [("艇", True), ("選手", True), ("級", True), ("調子", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
-rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), form_cell(x.get("f10")), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+_hotb = {b: fx_color(p)[0] for b, p, _ in _hot} if ss.get("fx_state", {}).get((date_iso, venue, race)) else {}   # PUSH するまでは出さない
+rows = [[(chip(x.boat) + (" " + fx_ball(_hotb[int(x.boat)], size=14) if int(x.boat) in _hotb else ""), "l", ""),
+         (name_link(x), "l", ""), (str(x["class"]), "l", ""), form_cell(x.get("f10")), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]

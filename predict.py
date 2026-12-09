@@ -488,6 +488,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
         APP["boats"].append({"rid": rid, "venue": venue, "race": int(race), "boat": int(r.boat), "regno": str(r.regno), "name": r["name"], "class": r["class"],
                              "win": round(r.win_prob * 100, 1), "top3": round(r.top3_prob * 100, 1),
                              "f20_st": None if pd.isna(r.get("f20_st")) else round(float(r.f20_st), 3),
+                             "f10": None if pd.isna(r.get("f10_avg")) else round(float(r.f10_avg), 2),
                              "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r),
                              "lap": None if pd.isna(r.get("lap_time", np.nan)) else float(r.lap_time),
                              "straight": None if pd.isna(r.get("straight_time", np.nan)) else float(r.straight_time),

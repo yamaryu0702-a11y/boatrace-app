@@ -243,6 +243,41 @@ def num(v, fmt="{:.0f}"):
     return "—" if v is None or pd.isna(v) else fmt.format(v)
 
 
+# 調子(直近10走の平均着順)の5段階。平和島・多摩川 2023-11〜の約7.6万艇で、枠の差を除いた1着率が
+# 絶好調1.50倍 / 好調1.26倍 / 普通1.02倍 / 不調0.75倍 / 絶不調0.50倍(本人のいつもとの比較より、着順そのもののほうがよく効く)
+_EYE_DOT = '<circle cx="11.5" cy="13" r="1.8" fill="#2b2b2b"/><circle cx="20.5" cy="13" r="1.8" fill="#2b2b2b"/>'
+_FACE = {   # 顔のパーツ(32×32)
+    "絶好調": '<path d="M9 13.5q2.5-3.5 5 0M18 13.5q2.5-3.5 5 0" stroke="#2b2b2b" stroke-width="1.8" fill="none" stroke-linecap="round"/>'
+              '<path d="M9.5 17.5h13q-.5 7.5-6.5 7.5t-6.5-7.5z" fill="#3a1020"/><ellipse cx="16" cy="23" rx="3.2" ry="1.8" fill="#ff7a8a"/>',
+    "好調": _EYE_DOT + '<path d="M10 18.5q6 6 12 0" stroke="#2b2b2b" stroke-width="1.9" fill="none" stroke-linecap="round"/>',
+    "普通": _EYE_DOT + '<path d="M11 21h10" stroke="#2b2b2b" stroke-width="1.9" stroke-linecap="round"/>',
+    "不調": _EYE_DOT + '<path d="M10.5 23q5.5-5 11 0" stroke="#2b2b2b" stroke-width="1.9" fill="none" stroke-linecap="round"/>',
+    "絶不調": '<path d="M9 15q2.5 1.5 5 0M18 15q2.5 1.5 5 0M9.5 11.5l4-1.5M22.5 11.5l-4-1.5" stroke="#2b2b2b" stroke-width="1.7" fill="none" stroke-linecap="round"/>'
+              '<path d="M10.5 24.5q5.5-7 11 0z" fill="#2a1838"/>',
+}
+FORM5 = [(2.5, "絶好調", "#ff8ad8", "#d63fa8"), (3.0, "好調", "#ff9a9a", "#e5484d"), (3.7, "普通", "#ffe27a", "#e0a800"),
+         (4.3, "不調", "#9fd4ff", "#3d8fd6"), (9.9, "絶不調", "#c8a8f0", "#7a52b8")]   # (上限, 名前, 明るい色, 濃い色)
+
+
+def face_svg(lab, light, dark, size=30):
+    gid = "fg" + light.lstrip("#")
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 32 32" style="vertical-align:middle">'
+            f'<defs><radialGradient id="{gid}" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/>'
+            f'<stop offset=".35" stop-color="{light}"/><stop offset="1" stop-color="{dark}"/></radialGradient></defs>'
+            f'<circle cx="16" cy="16" r="14.5" fill="url(#{gid})"/>{_FACE[lab]}</svg>')
+
+
+def form_cell(f10):
+    """直近10走の平均着順 -> 調子の顔アイコン(5段階)"""
+    if f10 is None or pd.isna(f10):
+        return ("—", "", "")
+    for hi, lab, light, col in FORM5:
+        if float(f10) <= hi:
+            return (f'{face_svg(lab, light, col)} <span style="color:{col};font-weight:700">{lab}</span>'
+                    f'<br><span style="font-size:.7rem;color:#8b97a8">平均{float(f10):.2f}着</span>', "l", "")
+    return ("—", "", "")
+
+
 def kata(mx):
     """本命の1着確率(%)から、レースの型: 明確(55%以上) / 中間 / 混戦(35%未満)"""
     if mx >= 55:
@@ -1261,8 +1296,8 @@ def rating_cell(x):
              f"{g} {int(rr[g + '_rk'])}位 / <span style=\"{rc_style(rc)}\">{rc_label(rc)}</span></span>", "", "")]
 
 
-heads = [("艇", True), ("選手", True), ("級", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
-rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
+heads = [("艇", True), ("選手", True), ("級", True), ("調子", True), ("全国順位", False), ("この枠(コース別)", False), ("1着率(%)", False), ("2連対率(%)", False), ("3連対率(%)", False), ("平均ST", False), ("展示タイム", False), ("モーター2連率(%)", False), ("モーター順位", False)]
+rows = [[(chip(x.boat), "l", ""), (name_link(x), "l", ""), (str(x["class"]), "l", ""), form_cell(x.get("f10")), *rating_cell(x), (num(x.win, "{:.1f}"), "", shade(x.win, 80)),
          (num(_p2.get(int(x.boat)), "{:.1f}"), "", shade(_p2.get(int(x.boat)), 100)),
          (num(x.top3, "{:.1f}"), "", shade(x.top3, 100)), (num(x.get("f20_st"), "{:.3f}"), "", ""), (num(x.exhibit, "{:.2f}"), "", ""), (num(x.motor_2r, "{:.1f}"), "", ""), motor_rank_cell(x)]
         for _, x in bb.iterrows()]
@@ -1272,6 +1307,8 @@ fold_note("全国順位: レーティングの総合力を、全国の現役選�
      "ランク: S+ 97点以上 / S 90〜 / A 75〜 / B 55〜 / C 35〜 / D 15〜 / E 15点未満。",
      "この枠(コース別): 総合力に、この枠のコースの得手不得手を足した強さを、全国の現役選手の中での位置で0〜100点にしたもの(ランクは全国順位と同じ区切り)。"
      "下は、そのコースでの全国順位と、得手不得手(緑は得意、黄色は苦手、±0.05未満は並み)。",
+     "調子: 直近10走の平均着順で5段階。絶好調(2.5着以内) / 好調(〜3.0) / 普通(〜3.7) / 不調(〜4.3) / 絶不調(4.3より悪い)。"
+     "枠の差を除いた1着率は、絶好調で普段の1.5倍、絶不調で0.5倍(平和島・多摩川の過去3年)。",
      "平均ST: 直近20走のST(秒。小さいほど速い)。",
      "モーター順位: 今期の全モーターの中での順位です。直近60走の成績から、乗った選手の実力を引いた力の高い順で、緑は上位3分の1、黄色は下位3分の1です。(少)は、走数が15走未満で、あてになりません。",
      label="出走表の見方")

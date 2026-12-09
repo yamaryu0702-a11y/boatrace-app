@@ -279,6 +279,32 @@ st.markdown("""
   .fxci .bub, .fxci .sub, .fxtick span { font-family:'Zen Antique','Hiragino Mincho ProN','Yu Mincho',serif !important; }
   .fxci .bub { font-size:1.6rem; }
   .fxflash { position:fixed; inset:0; background:#fff; pointer-events:none; z-index:99999; animation:fxFlash .9s ease-out both; }
+  .fxwrap { overflow-x:clip; }
+  /* スマホ(幅640px以下): はみ出し・重なりを防ぐため全体を縮める */
+  @media (max-width:640px) {
+    .fxturn { transform:scale(.72); }
+    .fxturn .tono { left:150px !important; top:-8px !important; }
+    .fxstock { gap:8px; }
+    .fxstock span { width:58px; height:66px; font-size:2.1rem; }
+    .fxsteps { gap:4px; }
+    .fxsteps .st { flex:1 1 0; text-align:center; padding:3px 0; font-size:.6rem; letter-spacing:0; }
+    .fxw.big { font-size:1.55rem; }
+    .fxrays { width:520px; height:520px; margin:-260px 0 0 -260px; }
+    .fxblack span { font-size:2.4rem; letter-spacing:.02em; white-space:nowrap; }
+    .fxblack .t2 { font-size:2.9rem; }
+    .fxblack .crack { width:220px; height:220px; }
+    .fxci .band { height:150px; }
+    .fxci .row { gap:12px; padding:0 4%; }
+    .fxci .face { width:84px; height:104px; border-width:3px; }
+    .fxci .nm { font-size:1.75rem; letter-spacing:.02em; white-space:nowrap; }
+    .fxci .sub { font-size:.78rem; white-space:nowrap; }
+    .fxci .bub { font-size:1.05rem; padding:10px 18px; white-space:nowrap; }
+    .fxci .ono2, .fxci.rainbow .ono2, .fxci.gold .ono2 { font-size:2.1rem; right:4%; margin-top:-128px; }
+    .fxgo { font-size:2rem; }
+    .fxstage .sc .fxblink { font-size:1.9rem !important; }
+    .st-key-fxpush button { width:120px !important; height:120px; }
+    .st-key-fxpush button p { font-size:1.7rem !important; }
+  }
 </style>""", unsafe_allow_html=True)
 
 
@@ -635,7 +661,7 @@ def fx_stage(hot, stv, names=None, plan=None):
     sprays = "".join(f'<div class="sp" style="opacity:{1 - k * .1:.2f};animation-delay:{tb + .15 + k * .035:.3f}s"><i style="animation-delay:{k * .07:.2f}s"></i></div>' for k in range(1, 9))
     turn = (f'<div class="sc fxwater" style="animation:fxScene {T3}s linear {tb:.2f}s both, fxWave 1.2s linear infinite"><div class="fxturn"><div class="mk"></div>{sprays}'
             f'<div class="bo" style="background:{BOAT[b0 - 1]};box-shadow:0 0 12px 4px {W};animation-delay:{tb + .15:.2f}s"></div>'
-            f'<span class="fxono" style="left:300px;top:6px;font-size:1.9rem;animation-delay:{tb + .7:.2f}s">{"全速ターン!!" if b0 == 1 else "まくった!!" if b0 >= 3 else "差した!!"}</span>'
+            f'<span class="fxono tono" style="left:300px;top:6px;font-size:1.9rem;animation-delay:{tb + .7:.2f}s">{"全速ターン!!" if b0 == 1 else "まくった!!" if b0 >= 3 else "差した!!"}</span>'
             f'</div><span class="lbl">1周1マーク</span></div>')
     # 4) ボタンを押せ(このあと PUSH ボタンが出る)
     t4 = T1 + T2 + T3
@@ -1486,10 +1512,10 @@ st.markdown('<div class="hero"><h1>🚤 ボートレース予想</h1><p>平和�
 
 c1, c2 = st.columns([1, 2])
 qp = st.query_params
-# 演出モード(熱い条件の演出)の on/off。リンクで開き直しても残るよう、off のときは URL に fx=0 を付ける
+# 演出モード(熱い条件の演出)の on/off。初期値はオフ。リンクで開き直しても残るよう、on のときは URL に fx=1 を付ける
 if "fx_on" not in st.session_state:
-    st.session_state["fx_on"] = qp.get("fx") != "0"
-FXQ = "" if st.session_state["fx_on"] else "&amp;fx=0"
+    st.session_state["fx_on"] = qp.get("fx") == "1"
+FXQ = "&amp;fx=1" if st.session_state["fx_on"] else ""
 try:
     q_default = dt.date.fromisoformat(qp.get("d", ""))
 except ValueError:
@@ -1642,8 +1668,8 @@ if ss.get("race") is None:
                                     ("公式2連率(%)", False), ("走数", False)], mrows), unsafe_allow_html=True)
             st.caption("今節の使用選手: 本日の番組表の、選手(カッコ内は出走するレース)。本日出走しない選手は、直近1週間に、そのモーターを使った選手を、『前日まで』と表示します。")
     st.query_params.clear()
-    if not ss["fx_on"]:
-        st.query_params["fx"] = "0"
+    if ss["fx_on"]:
+        st.query_params["fx"] = "1"
     st.stop()
 
 # ---- 詳細ページ ----

@@ -1,27 +1,34 @@
 name: 展示の周回データを保存
 on:
   schedule:
-    - cron: "40 7 * * *"    # 16:40(日本時間) 冬〜春・秋の12Rの後
-    - cron: "10 8 * * *"    # 17:10
-    - cron: "0 9 * * *"     # 18:00 夏の長い開催の12Rの後
-    - cron: "40 9 * * *"    # 18:40(念のため)
+    # GitHub の定時実行は数時間遅れることがある。平和島のページは夜には翌日分に切り替わるので、朝から何度か起動して待ち構える
+    - cron: "17 21 * * *"   # 6:17(日本時間)
+    - cron: "17 0 * * *"    # 9:17
+    - cron: "17 3 * * *"    # 12:17
+    - cron: "17 6 * * *"    # 15:17
+    - cron: "40 7 * * *"    # 16:40
+    - cron: "40 9 * * *"    # 18:40
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:   # 同時には1つだけ動かす(後から起動した分は、前の分が終わるまで待つ)
+  group: original
+  cancel-in-progress: false
 jobs:
   save:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 平和島の展示航走データを取得
-        run: python original.py || echo "平和島は取得できず"
+      - name: 平和島の展示航走データを取得(展示が終わったレースから順に、全レースそろうまで20分おき。19:30か起動から5時間で終わり)
+        run: python original.py --watch || echo "平和島は取得できず"
       - name: 多摩川の展示航走データを取得(今日と、取りこぼした直近7日)
-        run: python original.py --venue 05 --backfill $(TZ=Asia/Tokyo date -d '7 days ago' +%F) $(TZ=Asia/Tokyo date +%F) && python original.py --venue 05
+        run: python original.py --venue 05 --backfill $(TZ=Asia/Tokyo date -d '7 days ago' +%F) $(TZ=Asia/Tokyo date +%F) && python original.py --venue 05 || echo "多摩川は取得できず"
       - name: 変更があればコミット
+        if: always()
         run: |
           git config user.name "github-actions"
           git config user.email "actions@users.noreply.github.com"

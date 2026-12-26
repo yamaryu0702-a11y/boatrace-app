@@ -180,7 +180,8 @@ def get_before(venue, ymd, races):
                     ori = {o["boat"]: o for o in (original.parse_tamagawa(html) if venue == "05" else original.parse(html))}
                     for b in boats:
                         o = ori.get(int(b["boat"]))
-                        if o:
+                        # 平和島のページは「今日」の分しか出ないので、登番が合う艇だけ使う(過去の日を開いたときに今日の分を混ぜない)
+                        if o and (venue != "04" or str(o.get("regno")) == str(b.get("regno"))):
                             for c in ORI_SHOW:
                                 b[c] = o[c]
                 except Exception:

@@ -202,10 +202,13 @@ def watch(date, until="19:30", max_min=300, every=20):
     朝から何度か起動して待ち構える。until(日本時間)か、起動から max_min 分で終わる(ジョブの時間制限より前に保存を終えるため)。
     最後の1回だけは、展示前で止めずに残りのレースを全部見に行く(途中のレースが中止でも、その先を取りこぼさない)。"""
     ymd = date.replace("-", "")
+    start = dt.datetime.now(JST)
+    if start.hour < 8:   # 夜中・早朝に起動した回は、展示が始まるまで何時間も待つだけになるので、次の起動に任せる
+        print(f"{date} 平和島 8時前なので何もしない")
+        return
     if not official_regnos("04", ymd, 1):
         print(f"{date} 平和島は開催なし")
         return
-    start = dt.datetime.now(JST)
     end = min(start + dt.timedelta(minutes=max_min),
               dt.datetime.combine(dt.date.fromisoformat(date), dt.time.fromisoformat(until), JST))
     path = out_path("04", ymd)

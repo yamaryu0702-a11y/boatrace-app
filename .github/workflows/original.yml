@@ -37,4 +37,6 @@ jobs:
           git add -A data/original
           if ! git diff --cached --quiet; then
             git commit -m "展示の周回データを保存"
-            
+            for i in 1 2 3; do git pull --rebase && git push && exit 0; git rebase --abort 2>/dev/null || true; sleep 15; done
+            exit 1
+          fi

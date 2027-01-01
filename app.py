@@ -72,6 +72,9 @@ st.markdown("""
   .wrap td.hot { color:#fbbf24; background:rgba(251,191,36,.14); font-weight:700; }
   .wrap td.good { color:#34d399; background:rgba(52,211,153,.14); font-weight:700; }
   @media (max-width:640px) { .wrap.evt th, .wrap.evt td { padding-left:6px; padding-right:6px; } }
+  .wrap.evx td:first-child:not(:only-child) { vertical-align:middle; } .wrap.evx td.l { white-space:normal; line-height:1.45; } .wrap.evx:not(.evl) td:nth-child(2).l { min-width:9.5em; } .wrap.evl td:first-child { min-width:10.5em; }
+  .wrap.evg th { line-height:1.3; } .wrap.evg td:not(:first-child) { text-align:center; } .wrap.evg th:not(:first-child) { text-align:center; }
+  @media (max-width:640px) { .wrap.evg th { padding-left:3px; padding-right:3px; letter-spacing:0; } }
   .stApp [data-testid="stButtonGroup"] button { background-color:#11151c; border-color:#4b5a70; color:#e8edf5; }
   .stApp [data-testid="stButtonGroup"] button:is([data-selected], [aria-pressed="true"], [aria-checked="true"], [data-testid$="Active"]) { background-color:#0e5a6b; border-color:#22d3ee; color:#fff; }
   .stApp div[data-testid="stAlertContainer"] { background-color:#16263a; color:#e8edf5; }
@@ -425,7 +428,12 @@ def merged_before(date_iso, venue):
 
 def fetch_exhibit(date_iso, venue, races):
     ymd = date_iso.replace("-", "")
-    got = P.get_before(venue, ymd, races)
+    prog = get_program(date_iso)
+    regs = {}
+    for (v, r, b), x in (prog[0] if prog else {}).items():
+        if v == venue:
+            regs.setdefault(int(r), {})[int(b)] = str(x["regno"])
+    got = P.get_before(venue, ymd, races, regs)
     exh_store()["before"].setdefault((date_iso, venue), {}).update({r: v for r, v in got.items() if v})
     n = sum(1 for v in got.values() if any(str(b.get("exhibit_time", "")).strip() not in ("", "nan") for b in v))
     return n, len(races)
@@ -1696,8 +1704,10 @@ if n3.button("次のレース ›", width="stretch", disabled=idx == len(races) 
     ss["race"] = races[idx + 1]
     st.rerun()
 st.header(f"{NAMES[venue]} {race}R　締切 {r.deadline or '—'}")
-if r.tide:
-    st.caption(f"潮: {r.tide}　→　{r.tide_judge}")
+_wnow = P.wind_now(venue, race, date_iso)
+_cond = ([f"潮: {r.tide}　→　{r.tide_judge}"] if r.tide else []) + ([f"風(展示のころ): {_wnow[1]} {_wnow[0]:.0f}m"] if _wnow else [])
+if _cond:
+    st.caption("　／　".join(_cond))
 _hot = HOT.get(int(race), []) if ss["fx_on"] else []
 if _hot:
     _bb0 = B[B.rid == r.rid]
@@ -1896,24 +1906,78 @@ def lap_diff_cell(raw, b):
 
 # 展示の判定と「過去の倍率」。予想の確率には入れず、人気薄が来る/本命が飛ぶ根拠として、独立に見せる。
 # 展示前の評価(枠・級別・勝率・モーターだけ)が同じくらいで、判定も同じだった艇が、評価の何倍来たか。
-# 数字は多摩川 2023-11-24〜2026-12-08 の6,893レースから。作り直すときは python evid_fit.py の結果を貼る
+# 数字は多摩川 2023-11-24〜2026-12-08 の6,893レースから。作り直しと照合は、手元の python evid/evid_all.py(平和島・検証結果の数字も)
 EV_W1 = [-1.368, -1.4922, -1.6419, -2.2123, -2.9084, 0.5367, 0.0507, 0.1479, 0.2072, 0.0877, -0.0572, -0.1362, 0.2441]   # 1着の評価
 EV_W3 = [-1.0577, -1.1701, -1.4255, -1.8136, -2.235, 0.5611, 0.1274, 0.1862, 0.1867, 0.0516, -0.1425, -0.0312, 0.2602, 1.2111]   # 3連対の評価(最後は切片)
 EV_W4 = [0.1739, 5.529, 0.438, 1.127]   # 4つのタイムの重み(一周, 展示, まわり足, 直線。1秒あたり)
 EV_CUT4 = [-0.2176, 0.003, 0.3795, 0.8102]   # 4つのタイムの判定の境
 EV_CUT = (-0.4, 0.0, 0.7, 1.5)   # 一周+9×展示 の判定の境。大バフ ≤-0.4 < バフ ≤0 < 普通 < 0.7 ≤ デバフ < 1.5 ≤ 大デバフ
-# 評価の高さ(a:10%未満 b:〜25% c:〜55% d:55%以上) × 判定(大バフ〜大デバフ) → [1着 [評価%, 実績%], 3連対 [評価%, 実績%], 艇数]。d は「外す率」、k は重なり
+# 評価の高さ(a:10%未満 b:〜25% c:〜55% d:55%以上) × 判定(大バフ〜大デバフ) → [1着 [評価%, 実績%], 3連対 [評価%, 実績%], 艇数]。d は「外す率」(画面では ev_in で来る率に直す)、k は重なり
 EV_TAB = {"a": [[[5.2, 10.2], [36.9, 46.3], 667], [[5.1, 8.5], [36.5, 44.2], 1301], [[4.9, 6.0], [35.0, 38.9], 5830], [[4.6, 4.2], [33.1, 32.4], 9233], [[4.1, 2.5], [30.6, 24.8], 5650]],
           "b": [[[16.2, 25.5], [63.4, 69.4], 509], [[16.0, 19.4], [62.6, 69.8], 1016], [[15.6, 16.8], [61.7, 64.2], 3305], [[15.1, 13.5], [61.0, 59.0], 3544], [[14.8, 8.4], [60.0, 51.8], 1325]],
           "c": [[[40.6, 51.1], [76.1, 82.5], 870], [[39.9, 45.1], [76.0, 80.5], 1005], [[38.5, 37.7], [75.4, 74.1], 2168], [[36.6, 30.7], [74.9, 70.6], 1417], [[35.0, 24.0], [74.7, 68.6], 334]],
           "d": [[[31.7, 26.5], [11.2, 8.2], 932], [[33.1, 29.9], [12.0, 9.9], 730], [[33.5, 34.4], [12.1, 12.8], 1049], [[34.2, 47.1], [12.6, 17.6], 414], [[33.9, 52.5], [12.6, 22.0], 59]],
-          "k": [[4.9, 11.1], [38.2, 50.3], 314],
-          "s": [[[4.9, 10.2], [35.9, 46.7], 1075], [[5.4, 7.6], [37.5, 42.8], 892]]}   # 穴の艇を、左隣(1つ内側)の判定で分ける: デバフ以下 / 普通以上
-EV_BADGE = {"穴": "background:#1d6b34;color:#e6ffec", "飛び注意": "background:#8a2a26;color:#ffe9e7", "重なり": "background:#fbbf24;color:#2a1c00"}
+          "k": [[4.9, 11.9], [38.0, 48.8], 336]}
+# 多摩川の「良い材料」(EV_GOOD の5つ)の数で分けた倍率。a: 穴でバフ以上 [2つ以下, 3つ以上] / p: 穴で普通・展示0.04秒以上早い・3つ以上 / b: 評価10〜25%でバフ以上 [2つ以下, 3つ以上]
+EV_GOOD = ["左隣が<br>遅い", "STが左隣<br>より早い", "モーター<br>が良い", "いつもより<br>早い", "本命の展示<br>が遅い"]
+EV_MAT = {"a": [[[5.2, 8.2], [36.4, 43.9], 1328], [[5.1, 12.3], [37.5, 47.5], 505]], "p": [[4.9, 11.7], [35.2, 43.5], 308], "b": [[[16.0, 20.4], [62.5, 69.7], 1071], [[16.2, 26.7], [64.0, 74.2], 326]]}
+# 平和島(2023-11-18〜2026-11-22 の6,572レース)。判定は展示タイムだけで、6艇平均との差の5段階。「外す率」のデバフ以下は艇数が少ないので1つにまとめた
+EV04_CUT = (-0.08, -0.04, 0.04, 0.08)
+EV04_W1 = [-0.9506, -1.0025, -1.2437, -1.6933, -2.3571, 0.5274, 0.0221, 0.1417, 0.1711, 0.1397, 0.0746, -0.1212, 0.3785]
+EV04_W3 = [-0.6941, -0.8863, -1.1004, -1.5163, -1.7876, 0.5540, 0.1036, 0.1543, 0.1647, 0.1090, -0.0513, -0.0675, 0.3361, 0.9080]
+EV04_TAB = {"a": [[[5.0, 9.2], [32.9, 37.5], 1161], [[5.1, 5.8], [32.4, 35.4], 2421], [[5.1, 5.0], [32.4, 33.1], 9785], [[4.9, 4.1], [31.8, 29.9], 3322], [[4.5, 3.1], [30.0, 23.5], 1939]],
+            "b": [[[16.3, 22.5], [59.1, 66.0], 902], [[15.9, 19.2], [58.0, 63.1], 1876], [[15.9, 15.9], [58.0, 57.6], 6465], [[15.5, 12.1], [57.3, 52.4], 1863], [[15.4, 11.3], [56.9, 52.0], 920]],
+            "c": [[[38.3, 45.3], [74.8, 77.8], 784], [[37.4, 41.2], [74.4, 77.6], 1462], [[36.4, 34.4], [74.4, 73.9], 3627], [[35.6, 32.3], [74.1, 70.4], 777], [[34.9, 31.9], [74.3, 67.5], 345]],
+            "d": [[[33.6, 27.6], [11.6, 8.1], 333], [[34.7, 32.7], [11.8, 11.1], 441], [[34.4, 38.2], [11.8, 13.3], 787], [[34.7, 42.3], [11.8, 14.9], 222], [[34.7, 42.3], [11.8, 14.9], 222]]}
+# 展示の検証結果(場ごと。過去3年、平和島6,572・多摩川6,893レース)。[1着 [評価%, 実績%], 3連対 [評価%, 実績%], 艇数, 4つの時期ごとの1着の倍率]
+XF = {"04": {"F10_a": [[5.0, 11.2], [33.3, 40.5], 627, [1.76, 2.8, 2.74, 1.83]],
+             "F8_a": [[5.0, 9.2], [32.9, 37.5], 1161, [1.65, 2.24, 2.14, 1.47]],
+             "L10s_a": [[5.3, 8.0], [34.9, 38.4], 867, [1.74, 1.67, 1.56, 1.22]],
+             "L10s_b": [[16.0, 24.7], [58.9, 67.8], 684, [1.67, 1.37, 1.59, 1.56]],
+             "NT_f": [[8.6, 14.9], [39.5, 47.0], 281, [1.19, 1.83, 2.46, 1.79]],
+             "B1_top": [[47.1, 51.9], [76.8, 78.4], 1627, [1.07, 1.1, 1.13, 1.11]],
+             "B1_s4": [[42.4, 37.9], [73.4, 68.0], 907, [0.8, 1.0, 0.89, 0.89]],
+             "last_a": [[4.8, 3.4], [31.0, 26.9], 4114, [0.63, 0.86, 0.61, 0.76]],
+             "last_b": [[15.5, 12.5], [57.2, 53.0], 2160, [0.87, 0.79, 0.89, 0.69]],
+             "F47_a": [[5.1, 5.8], [32.4, 35.4], 2421, [1.28, 1.14, 0.97, 1.17]],
+             "B1_d2": [[42.0, 41.0], [73.4, 72.5], 488, [0.99, 1.0, 1.05, 0.89]]},
+      "05": {"F10_a": [[4.6, 13.6], [35.2, 48.5], 295, [1.7, 2.72, 5.22, 3.3]],
+             "L10s_a": [[4.9, 10.3], [37.4, 46.8], 649, [1.79, 1.64, 2.08, 3.0]],
+             "L10s_b": [[15.9, 22.6], [63.5, 74.7], 332, [1.41, 1.41, 1.39, 1.49]],
+             "L10s_c": [[32.6, 44.6], [79.1, 85.8], 148, [1.14, 1.61, 1.35, 1.38]],
+             "TH": [[12.9, 20.8], [53.3, 68.8], 279, [1.86, 1.36, 2.01, 1.34]],
+             "B1_top": [[55.8, 64.1], [81.3, 86.6], 1644, [1.12, 1.12, 1.14, 1.21]],
+             "B1_d2s": [[43.1, 22.3], [72.7, 69.1], 139, [0.54, 0.42, 0.36, 0.75]],
+             "B1_d2n": [[53.6, 41.7], [79.4, 74.8], 127, [0.82, 1.22, 0.7, 0.48]],
+             "B1_s8": [[44.6, 21.1], [73.4, 62.2], 90, [0.63, 0.45, 0.43, 0.15]],
+             "B1_s4": [[49.0, 38.0], [76.6, 68.2], 647, [0.8, 0.86, 0.64, 0.78]],
+             "last_a": [[4.2, 3.0], [31.3, 25.8], 5292, [0.79, 0.61, 0.74, 0.7]],
+             "last_b": [[15.2, 9.2], [60.5, 51.2], 1643, [0.65, 0.57, 0.58, 0.63]],
+             "last_c": [[36.8, 27.8], [74.4, 64.2], 702, [0.76, 0.83, 0.65, 0.77]],
+             "ONLY_turn": [[8.5, 7.9], [43.1, 42.0], 5449, [0.9, 0.85, 1.07, 0.91]],
+             "ONLY_str": [[8.0, 7.2], [39.6, 39.7], 4475, [0.89, 0.97, 0.92, 0.8]],
+             "ONLY_lap": [[9.7, 9.6], [46.0, 48.5], 5366, [1.05, 0.8, 1.07, 1.05]]}}
+# 4〜6号艇が勝ったときの決まり手の割合(%、差し・まくり・まくり差し): [ふだん, 展示が左隣より0.10秒以上早いとき, その勝ち数]
+XF_KIM = {"04": [[20, 34, 35], [13, 54, 24], 316], "05": [[13, 39, 37], [7, 53, 30], 161]}
+XF_OFF = {"ex": (-0.015, -0.002, 0.003, 0.004, 0.006, 0.004), "turn": (-0.002, -0.004, -0.004, -0.003, 0.004, 0.010), "straight": (-0.094, -0.014, 0.018, 0.028, 0.031, 0.031)}   # 多摩川の枠のいつもの差(6艇平均との差、秒)
+# 一覧の並び: (見出し, [(条件, XF の鍵)])
+XF_LIST = {"04": [("来やすくなる", [("評価10%未満で、展示が平均より0.10秒以上早い", "F10_a"), ("評価10%未満で、展示が平均より0.08秒以上早い(穴の目印)", "F8_a"),
+                               ("評価10%未満で、展示が左隣より0.10秒以上早く、平均STも早い", "L10s_a"), ("評価10〜25%で、展示が左隣より0.10秒以上早く、平均STも早い", "L10s_b"),
+                               ("4〜6号艇で、小潮・潮位135cm以上のとき、展示が平均より0.04秒以上早い", "NT_f"), ("1号艇で、展示が単独で一番早い", "B1_top")]),
+                  ("来にくくなる", [("1号艇で、展示が平均より0.04秒以上遅い", "B1_s4"), ("評価10%未満で、展示が一番遅い", "last_a"), ("評価10〜25%で、展示が一番遅い", "last_b")]),
+                  ("1着はほとんど変わらない", [("評価10%未満で、展示が平均より0.04〜0.07秒早いだけ", "F47_a"), ("1号艇で、2号艇の展示が0.10秒以上早い", "B1_d2")])],
+           "05": [("来やすくなる", [("評価10%未満で、展示が平均より0.10秒以上早い", "F10_a"), ("評価10%未満で、展示が左隣より0.10秒以上早く、平均STも早い", "L10s_a"),
+                               ("評価10〜25%で、展示が左隣より0.10秒以上早く、平均STも早い", "L10s_b"), ("評価25〜55%で、展示が左隣より0.10秒以上早く、平均STも早い", "L10s_c"),
+                               ("3〜6号艇で、展示・まわり足・直線が3つとも早い", "TH"), ("1号艇で、展示が単独で一番早い", "B1_top")]),
+                  ("来にくくなる", [("1号艇で、2号艇の展示が0.10秒以上早く、平均STも2号艇が早い", "B1_d2s"), ("1号艇で、2号艇の展示が0.10秒以上早い(平均STは2号艇が早くない)", "B1_d2n"),
+                               ("1号艇で、展示が平均より0.08秒以上遅い", "B1_s8"), ("1号艇で、展示が平均より0.04秒以上遅い", "B1_s4"),
+                               ("評価25〜55%で、展示が一番遅い", "last_c"), ("評価10〜25%で、展示が一番遅い", "last_b"), ("評価10%未満で、展示が一番遅い", "last_a")]),
+                  ("1着はほとんど変わらない", [("3〜6号艇で、まわり足だけ早い", "ONLY_turn"), ("3〜6号艇で、直線だけ早い", "ONLY_str"), ("3〜6号艇で、一周だけ早い", "ONLY_lap")])]}
+EV_BADGE = {"風": "background:#1d4f7a;color:#e6f3ff", "穴": "background:#1d6b34;color:#e6ffec", "飛び注意": "background:#8a2a26;color:#ffe9e7", "重なり": "background:#fbbf24;color:#2a1c00"}
 EV_HEADS = [('1着率<br><span style="font-weight:400">過去の倍率</span>', False), ('3連対率<br><span style="font-weight:400">過去の倍率</span>', False)]
 
 
-def ev_rate(d):
+def ev_rate(d, w1=EV_W1, w3=EV_W3):
     """展示前の評価。d: 番組表の6艇(枠順)。(1着の確率, 3連対の確率) を返す。材料が欠けていれば None"""
     g = lambda c: np.array([pd.to_numeric(x.get(c), errors="coerce") for x in d], dtype=float)
     nat, loc, mot, cls = g("nat_win"), g("loc_win"), g("motor_2r"), np.array([str(x.get("class")) for x in d])
@@ -1923,9 +1987,9 @@ def ev_rate(d):
     cen, b1 = (lambda v: v - v.mean()), np.eye(6)[0]
     X = np.stack([np.eye(6)[k] for k in range(1, 6)] + [cen(nat), cen(loc), cen(mot) / 10] + [(cls == c).astype(float) for c in ("A1", "A2", "B2")]
                  + [cen(nat) * b1, b1 * (cls == "A1")], 1)
-    s1 = X @ np.array(EV_W1)
+    s1 = X @ np.array(w1)
     p1 = np.exp(s1 - s1.max())
-    return p1 / p1.sum(), 1 / (1 + np.exp(-(X @ np.array(EV_W3[:-1]) + EV_W3[-1])))
+    return p1 / p1.sum(), 1 / (1 + np.exp(-(X @ np.array(w3[:-1]) + w3[-1])))
 
 
 def ev_gap(s):
@@ -1933,8 +1997,32 @@ def ev_gap(s):
     return {b: round(s[b] - min(v for k, v in s.items() if k != b), 6) for b in s}
 
 
-def ev_judge(d, ex, lap, turn, straight):
-    """6艇の判定。{艇: dict(lv 0〜4 か None, 評価が出せれば e 過去の実績・out 外す率か・p/q 展示前の評価・mk 目印)}。6艇のタイムがそろわなければ空"""
+def ev_band(p):
+    return "a" if p < .10 else ("b" if p < .25 else ("c" if p < .55 else "d"))
+
+
+def ev_judge04(d, ex):
+    """平和島の6艇の判定。展示タイムが、6艇の平均より何秒早いかだけで決める(ほかのタイムは、記録がたまるまで使わない)"""
+    six = range(1, 7)
+    if not all(b in ex for b in six):
+        return {}
+    m = float(np.mean([ex[b] for b in six]))
+    df = {b: round(ex[b] - m, 4) for b in six}
+    lv = {b: 0 if g <= EV04_CUT[0] else (1 if g <= EV04_CUT[1] else (2 if g < EV04_CUT[2] else (3 if g < EV04_CUT[3] else 4))) for b, g in df.items()}
+    rate = ev_rate(d, EV04_W1, EV04_W3)
+    if rate is None:
+        return {b: dict(lv=lv[b]) for b in six}
+    out, fav = {}, int(np.argmax(rate[0])) + 1
+    for b in six:
+        p, q = float(rate[0][b - 1]), float(rate[1][b - 1])
+        band = ev_band(p)
+        mk = "穴" if band == "a" and lv[b] == 0 else ("飛び注意" if band == "d" and b == fav and lv[b] >= 3 else "")
+        out[b] = dict(lv=lv[b], p=p, q=q, out=band == "d", mk=mk, e=EV04_TAB[band][lv[b]])
+    return out
+
+
+def ev_judge(d, ex, lap, turn, straight, st20=None, mo60=None, use=None):
+    """多摩川の6艇の判定。{艇: dict(lv 0〜4 か None, 評価が出せれば e 過去の実績・out 外す率か・p/q 展示前の評価・mk 目印)}。6艇のタイムがそろわなければ空"""
     six = range(1, 7)
     if not all(b in ex and b in lap for b in six):
         return {}
@@ -1950,63 +2038,152 @@ def ev_judge(d, ex, lap, turn, straight):
     out, fav = {}, int(np.argmax(rate[0])) + 1
     for b in six:
         p, q = float(rate[0][b - 1]), float(rate[1][b - 1])
-        band = "a" if p < .10 else ("b" if p < .25 else ("c" if p < .55 else "d"))
+        band = ev_band(p)
         lv = lv4.get(b) if band == "a" else lv0[b]
         mk = "" if lv is None else ("穴" if band == "a" and lv <= 1 else ("飛び注意" if band == "d" and b == fav and lv >= 3 else ""))
         out[b] = dict(lv=lv, p=p, q=q, out=band == "d", mk=mk, e=None if lv is None else EV_TAB[band][lv])
-    for b in range(2, 7):   # 穴の艇は、左隣(1つ内側)が遅いほうが来ている。倍率も分ける
-        if out[b]["mk"] == "穴" and out[b - 1]["lv"] is not None:
-            slow = out[b - 1]["lv"] >= 3
-            out[b].update(side=slow, e=EV_TAB["s"][0 if slow else 1])
+    # 人気薄の早い艇に、良い材料がいくつ重なっているか。3つ以上だと、はっきり来やすい
+    st20, mo60, use = st20 or {}, mo60 or {}, use or {}
+    exm = float(np.mean([ex[b] for b in six]))
+    m2 = {b: float(pd.to_numeric(d[b - 1].get("motor_2r"), errors="coerce")) for b in six}
+    mm, om = float(np.mean(list(m2.values()))), float(np.mean(list(mo60.values()))) if len(mo60) == 6 else None
+    for b in six:
+        v, fast = out[b], round(ex[b] - exm, 4) <= -.04
+        if v["lv"] is None or v["p"] >= .25 or not (v["lv"] <= 1 or (v["p"] < .10 and v["lv"] == 2 and fast)):
+            continue
+        good = [b > 1 and out[b - 1]["lv"] is not None and out[b - 1]["lv"] >= 3,
+                b > 1 and b in st20 and b - 1 in st20 and round(st20[b] - st20[b - 1], 4) <= -.02,
+                om is not None and round(m2[b] - mm, 2) >= 5 and mo60[b] - om > .016,
+                b in use and use[b] <= -.04,
+                b != fav and round(ex[fav] - exm, 4) >= .04]
+        n = sum(good)
+        if v["lv"] == 2:      # 判定は普通でも、展示タイムが早くて材料が3つ以上なら、穴の目印を付ける
+            if n >= 3:
+                v.update(good=good, mk="穴", e=EV_MAT["p"])
+        else:
+            v.update(good=good, e=EV_MAT["a" if v["p"] < .10 else "b"][int(n >= 3)])
     return out
+
+
+def ex_hits(venue, ev, ex, turn, straight, st20, tide):
+    """このレースに当てはまる検証結果。[(艇, 当てはまったこと, XF の鍵, 対象の艇の説明)]。展示の判定だけでは言い切れていない条件に絞ってある"""
+    six = range(1, 7)
+    if not (all(b in ex for b in six) and all("p" in (ev.get(b) or {}) for b in six)):
+        return []
+    m, out = float(np.mean([ex[b] for b in six])), []
+    d = {b: round(ex[b] - m, 4) for b in six}
+    left = {b: round(ex[b] - ex[b - 1], 3) for b in range(2, 7)}
+    st_ = {b: round(float(np.round(st20[b], 3) - np.round(st20[b - 1], 3)), 4) for b in range(2, 7) if b in st20 and b - 1 in st20}
+    fast3 = set()
+    if venue == "05" and all(b in turn and b in straight for b in six):
+        v = {"ex": ex, "turn": {b: min(max(turn[b], 5.2), 7.3) for b in six}, "straight": straight}
+        r = {k: {b: round(x[b] - float(np.mean([x[c] for c in six])) - XF_OFF[k][b - 1], 4) for b in six} for k, x in v.items()}
+        fast3 = {b for b in range(3, 7) if r["ex"][b] <= -.03 and r["turn"][b] <= -.12 and r["straight"][b] <= -.06}
+    tn = str(tide or "").split(" ")
+    neap = venue == "04" and len(tn) == 2 and tn[0] == "小潮" and float(tn[1].replace("cm", "")) >= 135
+    lab = {"a": "評価10%未満", "b": "評価10〜25%", "c": "評価25〜55%"}
+    for b in six:
+        k, n0 = ev_band(ev[b]["p"]), len(out)
+        if k == "a" and d[b] <= -.10:
+            out.append((b, f"展示が6艇の平均より{-d[b]:.2f}秒早い", "F10_a", lab["a"]))
+        if b > 1 and left[b] <= -.10 and st_.get(b, 0) < 0 and f"L10s_{k}" in XF[venue]:
+            out.append((b, f"展示が左隣より{-left[b]:.2f}秒早く、平均STも早い", f"L10s_{k}", lab[k]))
+        if b in fast3:
+            out.append((b, "展示・まわり足・直線が3つとも早い", "TH", "3〜6号艇"))
+        if neap and b >= 4 and d[b] <= -.04:
+            out.append((b, f"小潮で潮位{tn[1]}、展示が平均より{-d[b]:.2f}秒早い", "NT_f", "4〜6号艇"))
+        if venue == "05" and b == 1:
+            if left[2] <= -.10 and 2 in st_:
+                out.append((1, f"2号艇の展示が{-left[2]:.2f}秒早" + ("く、平均STも2号艇が早い" if st_[2] < 0 else "い(平均STは2号艇が早くない)"), "B1_d2s" if st_[2] < 0 else "B1_d2n", "1号艇"))
+            if d[1] >= .08:
+                out.append((1, f"展示が6艇の平均より{d[1]:.2f}秒遅い", "B1_s8", "1号艇"))
+        if venue == "05" and k == "c" and len(out) == n0 and ex[b] == max(ex.values()) > min(ex.values()):
+            out.append((b, "展示が6艇で一番遅い", "last_c", lab["c"]))
+    return out
+
+
+def ev_way(e, out=False):
+    """動いたのは 1着か、2・3着か。3連対は1着を含むので、1着の分と2・3着の分に分けて見る。(言葉, 2・3着の評価%, 2・3着の実績%)。ほとんど変わらなければ言葉は空"""
+    (a0, a1), (c0, c1) = e[0], e[1]
+    r1, r3 = round(a1 / a0, 2), round(c1 / c0, 2)
+    moved = (r1 >= 1.1 or r1 < .9) if out else (r1 >= 1.1 or r1 < .9 or r3 >= 1.05 or r3 <= .95)
+    if out:      # 外す率 → 来る率
+        a0, a1, c0, c1 = 100 - a0, 100 - a1, 100 - c0, 100 - c1
+    d1, d3, w = a1 - a0, c1 - c0, ""
+    if moved and d3 > 0 and d1 > -.5:
+        w = "1着が上がる" if d1 >= .75 * d3 else ("2・3着が上がる" if d1 < .25 * d3 else "両方上がる")
+    elif moved and d1 < 0:
+        w = "1着が下がる" if -d3 <= .5 * -d1 and c1 / c0 >= .9 else "3着以内も下がる"
+    return w, c0 - a0, c1 - a1
+
+
+def xf_way(e):
+    w, p, q = ev_way(e)
+    n = "" if w.startswith("3着") else f'<span style="color:#8b97a8;display:inline-block;white-space:nowrap">(2・3着は {p:.1f}→{q:.1f}%)</span>'
+    return f'<br><span style="font-size:.78rem"><b>{w or "どちらもほぼ同じ"}</b>{n}</span>'
+
+
+def xf_cell(e):
+    return f'{ev_x(e)}<br><span style="font-size:.7rem;color:#8b97a8">{e[0]:.1f}→{e[1]:.1f}%</span>'
 
 
 def ev_badge(mk):
     return f'<span style="display:inline-block;padding:0 7px;line-height:20px;vertical-align:middle;border-radius:6px;box-shadow:0 0 0 1px rgba(255,255,255,.45);font-weight:700;font-size:.76rem;{EV_BADGE[mk]}">{mk}</span>'
 
 
-def ev_x(e, out=False):
-    """過去の倍率。来やすい向きは緑、来にくい向きは赤(外す率は逆)"""
+def ev_in(e, out):
+    """評価55%以上の艇の表は「外す率」なので、画面に出す前に、来る率に直す"""
+    return [100 - x for x in e] if out else e
+
+
+def ev_x(e, fav=False):
+    """過去の倍率。来やすい向きは緑、来にくい向きは赤。fav: 評価55%以上の艇は、もとの率が高くて倍率が動きにくいので、0.9倍以下で赤"""
     v = e[1] / e[0]
-    good, bad = (v <= .8, v >= 1.2) if out else (v >= 1.2, v <= .8)
-    return f'<span style="{"color:#7ee29a;font-weight:700" if good else ("color:#ff9a93;font-weight:700" if bad else "")}">{"外す " if out else ""}{v:.1f}倍</span>'
+    return f'<span style="{"color:#7ee29a;font-weight:700" if v >= 1.2 else ("color:#ff9a93;font-weight:700" if v <= (.9 if fav else .8) else "")}">{v:.1f}倍</span>'
 
 
-def ev_cells(v, full):
-    """表のセル。full: 判定・1着率・3連対率の3列(多摩川)。平和島は判定の1列だけ"""
+def ev_cells(v, note=""):
+    """表のセル。判定・1着率・3連対率の3列。note: 風の目印が付く艇に出す小さい字"""
     if not v or v["lv"] is None:
-        return [("—", "l", "")] + ([("—", "", "")] * 2 if full else [])
+        return [("—", "l", "")] + [("—", "", "")] * 2
     lab, stl = LV[v["lv"]]
-    if not full:
-        return [(lab, "l", stl)]
+    way = ev_way(v["e"], v["out"])[0] if "e" in v and (v["lv"] != 2 or v["mk"]) else ""
+    sub = ([way.replace("2・3着が", "2・3着が<br>").replace("3着以内も", "3着以内も<br>")] if way else []) + ([f'良い材料 {sum(v["good"])}つ'] if v.get("good") else []) + ([note] if note else [])
+    sub = "".join(f'<br><span style="font-size:.7rem;font-weight:{700 if x.startswith("良い") and sum(v["good"]) >= 3 else 400}">{x}</span>' for x in sub)
     if "e" not in v:
-        return [(lab, "l", stl), ("—", "", ""), ("—", "", "")]
+        return [(lab + sub, "l", stl), ("—", "", ""), ("—", "", "")]
     sm = '<br><span style="font-size:.7rem;font-weight:400;color:#8b97a8">'
-    side = '<br><span style="font-size:.7rem">左隣が遅い</span>' if v.get("side") else ""
-    return [((ev_badge(v["mk"]) + "<br>" if v["mk"] else "") + lab + side, "l", stl)] + [
-        (f'{ev_x(v["e"][j], v["out"])}{sm}{v["e"][j][0]:.1f}→{v["e"][j][1]:.1f}%</span>{sm}評価 {v[k] * 100:.0f}%</span>', "", "") for j, k in ((0, "p"), (1, "q"))]
+    return [((ev_badge(v["mk"]) + "<br>" if v["mk"] else "") + lab + sub, "l", stl)] + [
+        (f'{ev_x(e, v["out"])}{sm}{e[0]:.1f}→{e[1]:.1f}%</span>{sm}評価 {v[k] * 100:.0f}%</span>', "", "") for j, k in ((0, "p"), (1, "q")) for e in [ev_in(v["e"][j], v["out"])]]
 
 
 _ex, _lap, _turn, _str = _ori_col("exhibit"), _ori_col("lap"), _ori_col("turn"), _ori_col("straight")
 _ORI_ADJ = venue == "05"
 st.markdown("**オリジナル展示(展示航走のタイム)**")
-if not _lap:
+_wm = P.wind_mark(venue, race, date_iso)
+if _wm:
+    st.markdown(f'<div style="font-size:.85rem;margin:0 0 4px">{ev_badge("風")} {_wnow[1]}の風 {_wnow[0]:.0f}m: <b>{_wm[3]}</b>。過去の同じ風での1着は、'
+                + "、".join(f"{n} {x:.1f}→{y:.1f}%" for n, x, y in _wm[5]) + "</div>", unsafe_allow_html=True)
+if not _lap and (_ORI_ADJ or len(_ex) < 6):
     st.caption("まだ取り込まれていません。上の「このレースの展示タイムを取り込む」で、展示タイムと一緒に取り込みます(公式サイトに出たあと)。")
 else:
-    _lm = float(np.mean(list(_lap.values())))
-    _ev = ev_judge([bent.get((venue, race, b)) or {} for b in range(1, 7)] if _ORI_ADJ else None, _ex, _lap, _turn, _str)
+    if not _lap:   # 平和島の判定は展示タイムだけで決まるので、一周などが無くても表を出す
+        st.caption("一周・まわり足・直線は、まだ出ていないか、過去の日なので取れません(平和島のサイトには、その日の分しか出ません)。展示の判定は、展示タイムだけで出しています。")
+    _lm = float(np.mean(list(_lap.values()))) if _lap else 0.0
+    _prog = [bent.get((venue, race, b)) or {} for b in range(1, 7)]
+    _ev = ev_judge(_prog, _ex, _lap, _turn, _str, _ori_col("f20_st"), _ori_col("mo60"), _ori_col("ex_use")) if _ORI_ADJ else ev_judge04(_prog, _ex)
     _ana = [b for b, v in _ev.items() if v.get("mk") == "穴"]
-    if _ana and any(v.get("mk") == "飛び注意" for v in _ev.values()):
+    if _ORI_ADJ and _ana and any(v.get("mk") == "飛び注意" for v in _ev.values()):
         _k = EV_TAB["k"]
         st.markdown(f'<div style="font-size:.85rem;margin:0 0 4px">{ev_badge("重なり")} 本命の飛び注意と、穴({"".join(chip(b) for b in _ana)})がそろっています。過去の同じ形で、穴の艇は '
                     f'1着 {ev_x(_k[0])}({_k[0][0]:.1f}→{_k[0][1]:.1f}%)、3連対 {ev_x(_k[1])}({_k[1][0]:.1f}→{_k[1][1]:.1f}%)</div>', unsafe_allow_html=True)
-    oh = [("艇", True), ("選手", True), ("展示の判定", True)] + (EV_HEADS if _ORI_ADJ else []) + [("展示タイム", False), ("一周", False), ("一周 枠補正の差", False),
+    oh = [("艇", True), ("選手", True), ("展示の判定", True), *EV_HEADS, ("展示タイム", False), ("一周", False), ("一周 枠補正の差", False),
           ("まわり足", False), ("直線", False)] + ([("一周+直線 いつもとの差", False)] if _ORI_ADJ else [])
     orows = []
     for _, x in bb.iterrows():
         b = int(x.boat)
         lap_d = lap_diff_cell(_lap[b] - _lm, b) if b in _lap else ("—", "", "")
-        row = [(chip(b), "l", ""), (str(x["name"]), "l", ""), *ev_cells(_ev.get(b), _ORI_ADJ),
+        row = [(chip(b), "l", ""), (str(x["name"]), "l", ""), *ev_cells(_ev.get(b), _wm[2] if _wm and b in _wm[4] else ""),
                (num(_ex.get(b), "{:.2f}"), "", _rank_style(_ex, b)), (num(_lap.get(b), "{:.2f}"), "", RAW), lap_d,
                (num(_turn.get(b), "{:.2f}"), "", RAW), (num(_str.get(b), "{:.2f}"), "", RAW)]
         if _ORI_ADJ:
@@ -2020,17 +2197,50 @@ else:
                             f'{SUB}一周 {ol:+.2f} / 直線 {os_:+.2f}</span>', "", ""))
         orows.append(row)
     st.markdown(html_table(oh, orows).replace('class="wrap"', 'class="wrap evt"', 1), unsafe_allow_html=True)   # evt: スマホで3連対率まで見えるよう余白を詰める
+    _gd = [(b, v["good"]) for b, v in _ev.items() if v.get("good")]
+    if _gd:   # 良い材料の内訳(多摩川)
+        st.markdown('<div style="font-size:.85rem;margin:2px 0 4px"><b>良い材料の内訳</b>(評価25%未満で、展示が早い艇)</div>'
+                    + html_table([("艇", True), ("数", False)] + [(x, False) for x in EV_GOOD],
+                                 [[(chip(b), "l", ""), (f"{sum(g)}つ", "", "color:#7ee29a;font-weight:700" if sum(g) >= 3 else "")]
+                                  + [("○", "", "color:#7ee29a;font-weight:700") if x else ("—", "", "color:#5b6675") for x in g] for b, g in _gd]).replace('class="wrap"', 'class="wrap evt evg"', 1), unsafe_allow_html=True)
+    _xs = ex_hits(venue, _ev, _ex, _turn, _str, _ori_col("f20_st"), r.tide)
+    if _ev:
+        if _xs:
+            _xr = []
+            for b, tx, k, who in _xs:
+                e, sm = XF[venue][k], '<br><span style="font-size:.7rem;color:#8b97a8">'
+                if k.startswith("L10s") and b >= 4:
+                    tx += f'{sm}勝つときは まくりが多い({XF_KIM[venue][1][1]}%、ふだんは{XF_KIM[venue][0][1]}%)</span>'
+                _xr.append([(chip(b), "l", ""), (f"{tx}{xf_way(e)}{sm}過去 {e[2]:,}艇({who})</span>", "l", ""), (xf_cell(e[0]), "", ""), (xf_cell(e[1]), "", "")])
+            st.markdown('<div style="font-size:.85rem;margin:2px 0 4px"><b>このレースに当てはまる検証結果</b></div>'
+                        + html_table([("艇", True), ("当てはまったこと", True), *EV_HEADS], _xr).replace('class="wrap"', 'class="wrap evt evx"', 1), unsafe_allow_html=True)
+        else:
+            st.caption("このレースに当てはまる検証結果: なし(ほかの条件は、下の「展示の検証結果の一覧」)")
     fold_note("単位は秒(小さいほど速い)。展示タイムは、一番速い艇を緑、一番遅い艇を黄色。"
                "一周・まわり足・直線の生のタイムは、1号艇が内側を回るぶん速く出るなど枠で差があるので、色分けしていません(灰色)。一周の速さをくらべるときは「枠補正の差」を見てください。",
-               "展示の判定: 一周タイム+展示タイム×9 を、相手5艇の最速と比べて5段階にしたもの(大バフ > バフ > 普通 > デバフ > 大デバフ)。0.4秒以上速いと「大バフ」、最速なら「バフ」、0.7秒以上遅いと「デバフ」、1.5秒以上は「大デバフ」。背景の色は、緑が速い、黄と赤が遅い。"
-               "予想の確率には入れていない、独立した目安です。"
-               + ("評価10%未満の艇だけは、展示タイムを中心に、一周・直線・まわり足の4つを合わせて判定します(過去の検証で、人気薄はこのほうが選び分けられたため)。" if _ORI_ADJ else
-                  "平和島は、多摩川の基準を仮に使っています。過去の倍率は、データがたまるまで出しません。"),
-               *(["目印: 穴 = 展示前の1着の評価が10%未満で、判定がバフ以上の艇。飛び注意 = 評価55%以上の本命で、判定がデバフ以下の艇。重なり = 同じレースに両方あるとき。",
-                  f"左隣が遅い: 穴の艇の1つ内側の艇が、デバフ以下のとき。過去3年の穴の1着は、左隣が遅いと{EV_TAB['s'][0][0][1] / EV_TAB['s'][0][0][0]:.1f}倍、それ以外は{EV_TAB['s'][1][0][1] / EV_TAB['s'][1][0][0]:.1f}倍だったので、穴の艇は倍率をこの2つに分けています。",
+               *(["展示の判定: 一周タイム+展示タイム×9 を、相手5艇の最速と比べて5段階にしたもの(大バフ > バフ > 普通 > デバフ > 大デバフ)。0.4秒以上速いと「大バフ」、最速なら「バフ」、0.7秒以上遅いと「デバフ」、1.5秒以上は「大デバフ」。背景の色は、緑が速い、黄と赤が遅い。"
+                  "予想の確率には入れていない、独立した目安です。"
+                  "評価10%未満の艇だけは、展示タイムを中心に、一周・直線・まわり足の4つを合わせて判定します(過去の検証で、人気薄はこのほうが選び分けられたため)。",
+                  "目印: 穴 = 展示前の1着の評価が10%未満で、判定がバフ以上の艇。判定が普通でも、展示タイムが6艇の平均より0.04秒以上早く、良い材料が3つ以上なら付けます。飛び注意 = 評価55%以上の本命で、判定がデバフ以下の艇。重なり = 同じレースに両方あるとき。",
+                  "良い材料: ①左隣が遅い(1つ内側の艇の判定がデバフ以下) ②平均STが左隣より0.02秒以上早い ③モーターが良い(2連率が6艇の平均より5ポイント以上高く、選手の実力を引いた直近60走の成績も良い) ④展示タイムが本人のいつもより0.04秒以上早い ⑤本命の展示タイムが6艇の平均より0.04秒以上遅い。",
+                  f"穴の艇の1着は、過去3年で、良い材料が2つ以下なら{EV_MAT['a'][0][0][1]}%、3つ以上なら{EV_MAT['a'][1][0][1]}%でした({EV_MAT['a'][1][2]}艇。4つの時期に分けても同じ向き)。倍率も、この2つに分けています。",
                   "過去の倍率: 展示前の評価(枠・級別・勝率・モーターだけ)が同じくらいで、判定も同じだった艇が、評価の何倍来たか(多摩川の過去3年、6,893レース)。1着と3連対は、評価も実績も別々に計算しています。"
-                  "評価55%以上の艇は「外す率」の倍率です。評価55%以上の「大デバフ」は59艇だけなので、目安です。",
-                  "倍率の下の小さい字: 「5.2→10.2%」は、展示前の評価の平均と、実際に来た率。「評価」は、この艇の展示前の評価で、上の出走表の確率(展示も使った予想)とは別の数字です。"] if _ORI_ADJ else []),
+                  "評価55%以上の艇は、もとの率が高いので倍率は小さくしか動きません。そのため、ほかの艇は0.8倍以下で赤にするところを、0.9倍以下で赤にしています。評価55%以上の「大デバフ」は59艇だけなので、目安です。",
+                  "風の目印: 南・南東の風が3m以上なら1号艇に有利、北西〜東の風が4m以上なら1号艇に注意。"] if _ORI_ADJ else
+                 ["展示の判定: 展示タイムを、6艇の平均と比べて5段階にしたもの。0.08秒以上早いと「大バフ」、0.04秒以上早いと「バフ」、0.04秒以上遅いと「デバフ」、0.08秒以上遅いと「大デバフ」。背景の色は、緑が速い、黄と赤が遅い。"
+                  "予想の確率には入れていない、独立した目安です。一周・まわり足・直線は、平和島の記録がたまるまで、判定に入れていません。",
+                  f"目印: 穴 = 展示前の1着の評価が10%未満で、展示タイムが0.08秒以上早い艇。平和島の人気薄は、0.04〜0.07秒早いだけでは{EV04_TAB['a'][1][0][1]}%とほとんど変わらず、0.08秒以上で{EV04_TAB['a'][0][0][1]}%に上がるので、ほかの場より境を厳しくしています。飛び注意 = 評価55%以上の本命で、判定がデバフ以下の艇。",
+                  "過去の倍率: 展示前の評価(枠・級別・勝率・モーターだけ)が同じくらいで、判定も同じだった艇が、評価の何倍来たか(平和島の過去3年、6,572レース)。1着と3連対は、評価も実績も別々に計算しています。"
+                  "評価55%以上の艇は、もとの率が高いので倍率は小さくしか動きません。そのため、ほかの艇は0.8倍以下で赤にするところを、0.9倍以下で赤にしています。評価55%以上のデバフと大デバフは、艇数が少ないので合わせています(222艇)。",
+                  "風の目印: 北・北東の風が3m以上なら、5・6号艇に注意。"]),
+               "1着が上がる・両方上がる・2・3着が上がる: 3連対率は1着も含むので、1着の分と2・3着の分に分けて、どちらが増えたかを見たものです。"
+               "3連対率が増えた分の4分の3以上が1着なら「1着が上がる」、4分の1未満なら「2・3着が上がる」、その間は「両方上がる」。"
+               "下がるときは、1着が減った分の半分以上が2・3着に残り、3連対率の下がり方が1割までなら「1着が下がる」(2・3着には残りやすい)、そうでなければ「3着以内も下がる」。"
+               "展示の判定が普通の艇(穴の目印が付く艇は除く)と、ほとんど変わらない艇には出しません。",
+               "このレースに当てはまる検証結果: 展示についてこれまでに調べた条件のうち、展示の判定だけでは言い切れていないものを、条件に合う艇にだけ出します。予想の確率には入れていません。"
+               "判定の倍率や、ほかの行と重なる部分があるので、倍率どうしをかけ合わせないでください。",
+               "風の数字: 2021年3月〜2026年12月に、展示のころの風が同じだったレースでの、展示前の評価と、実際の1着率です。発走までに風が変わることもあります。",
+               "倍率の下の小さい字: 「5.0→9.2%」は、展示前の評価の平均と、実際に来た率。「評価」は、この艇の展示前の評価で、上の出走表の確率(展示も使った予想)とは別の数字です。",
                "一周 枠補正の差: 一周の「レース平均との差」(小さい字)から、その枠のいつもの差(1号艇 -0.35、2号艇 -0.07、3号艇 +0.06、4号艇 +0.10、5・6号艇 +0.13)を引いた値。"
                "マイナスが速い。±0.2秒以内は誤差の範囲です。一周だけを平均と比べた値なので、展示タイムも入れて最速の艇と比べる「展示の判定」とは、逆の向きになることがあります。"
                + ("そのとき1着は、過去の成績では「展示の判定」のほうが合っていました。" if _ORI_ADJ else "") +
@@ -2040,6 +2250,18 @@ else:
                   "「予想への反映」は、この補正で、上の出走表の1着率・3連対率が何ポイント動いたか(補正なしとの差)。他の艇が速い・遅いことでも動きます。"
                   "まわり足は、この補正には使っていません(展示の判定で、人気薄を見るときだけ使います)。"
                   if _ORI_ADJ else "平和島は、データがたまるまで、予想の補正には使わず表示だけです。"), label="オリジナル展示の見方")
+
+with st.expander(f"📊 展示の検証結果の一覧({NAMES[venue]})"):
+    st.caption(f"過去3年の{'平和島6,572' if venue == '04' else '多摩川6,893'}レースで、展示前の評価(枠・級別・勝率・モーター)と、実際に来た率を比べたものです。「時期ごと」は、3年を4つに分けた1着の倍率(古い順)。4つとも同じ向きなら、安定しています。")
+    for _h, _rows in XF_LIST[venue]:
+        st.markdown(f'<div style="font-size:.85rem;margin:2px 0 4px"><b>{_h}</b></div>'
+                    + html_table([("条件", True), *EV_HEADS, ("艇数", False), ("時期ごと", False)],
+                                 [[(t + xf_way(e), "l", ""), (xf_cell(e[0]), "", ""), (xf_cell(e[1]), "", ""), (f"{e[2]:,}", "", ""), (" / ".join(f"{x:.1f}" for x in e[3]), "", "")]
+                                  for t, k in _rows for e in [XF[venue][k]]]).replace('class="wrap"', 'class="wrap evt evx evl"', 1), unsafe_allow_html=True)
+    _k0, _k1, _kn = XF_KIM[venue]
+    st.markdown('<div style="font-size:.85rem;margin:2px 0 4px"><b>4〜6号艇が勝ったときの決まり手</b></div>'
+                + html_table([("そのときの展示", True), ("差し", False), ("まくり", False), ("まくり差し", False)],
+                             [[("ふだん", "l", "")] + [(f"{x}%", "", "") for x in _k0], [(f"左隣より0.10秒以上早い({_kn}勝)", "l", "")] + [(f"{x}%", "", "font-weight:700" if i == 1 else "") for i, x in enumerate(_k1)]]).replace('class="wrap"', 'class="wrap evt evx"', 1), unsafe_allow_html=True)
 
 # 展示タイムの「平均からの差」による確率の変動(折りたたみ。開いたときだけ計算する)
 _sx = st.expander("展示タイムの「平均からの差」による、確率の変動(各艇の展示タイムを、平均より速く/遅くしたときの1着率・3連対率)",

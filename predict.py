@@ -148,31 +148,81 @@ def tide_info(date, deadline):
         return None, np.nan, 0.0, 0, 0
 
 
-WEATHER = {}   # (場, R) -> 展示時点の天候(風速・風向コード・波高)。風の目印に使う
+WEATHER = {}   # (場, R) -> 展示のころの天候(風速・風向コード・波高、日付 ymd)。風の目印に使う
+DIR8 = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"]
+NORTH_CODE = {"04": 13, "05": 1}   # 公式サイトの風向コード(1〜16、時計回りに22.5度ずつ)は、コースの図の向きに合わせて場ごとに回っている。その場で「北の風」を表すコード
+# 場ごとの風の目印: (向き, 何m以上, 呼び名, 言葉, 目印を付ける艇, [(名前, 展示前の評価%, 実際の1着%)], レース数)。
+# 2021-03〜2026-12 の成績から、展示のころに分かる風(1つ前のレースの風)で数えた。発走時の風で数えると、差はもう少し大きい
+WIND_MARK = {"04": [(("北", "北東"), 3, "北寄りの風", "5・6号艇に注意", (5, 6), [("5号艇", 7.9, 9.2), ("6号艇", 4.4, 5.9), ("1号艇", 44.4, 41.9)], 1807)],
+             "05": [(("南東", "南"), 3, "南寄りの風", "1号艇に有利", (1,), [("1号艇", 54.0, 57.1), ("評価55%以上の1号艇", 68.3, 71.1)], 1752),
+                    (("北西", "北", "北東", "東"), 4, "北〜東の風", "1号艇に注意", (1,), [("1号艇", 53.8, 51.2), ("評価55%以上の1号艇", 68.5, 65.4)], 974)]}
 
 
-def wind_tag(venue, race):
-    """強風(4m以上)の北寄りの目印。過去3年で、1号艇の1着率が3〜5pt低く、まくり系が多かった(傾向であって確実ではない)。
-    風向コードは16方位(13=北, 5=南。時計回りに22.5度ずつ)。"""
+def wind_now(venue, race, date=None):
+    """展示のころの風 (風速m, 8方位の名前)。まだ取れていない・別の日・無風なら None"""
     w = WEATHER.get((venue, int(race)))
+    if not w or (date and w.get("ymd") != date.replace("-", "")):
+        return None
     try:
         ws, code = float(w["wind_speed"]), int(w["wind_dir_code"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if ws <= 0 or not 1 <= code <= 16 or venue not in NORTH_CODE:
+        return None
+    return ws, DIR8[((code - NORTH_CODE[venue]) % 16 + 1) // 2 % 8]
+
+
+def wind_mark(venue, race, date=None):
+    """当てはまる風の目印(WIND_MARK の1行)。なければ None"""
+    w = wind_now(venue, race, date)
+    return next((m for m in WIND_MARK.get(venue, []) if w and w[1] in m[0] and w[0] >= m[1]), None)
+
+
+_BG = ThreadPoolExecutor(max_workers=3)   # 風だけを、公式サイトから裏で取る
+
+
+def _fetch_weather(venue, ymd, r):
+    try:
+        w = bi.parse(bi.fetch_html(venue, ymd, r))[1]
+        if w:
+            WEATHER[(venue, int(r))] = {**w, "ymd": ymd}
     except Exception:
-        return None
-    if ws < 4 or not 1 <= code <= 16:
-        return None
-    c = float(np.cos(np.deg2rad(((code - 13) % 16) * 22.5)))
-    if c > 0.5:
-        return f"強風{ws:.0f}m・北寄り→1号艇が不利・まくり系が多い傾向"
-    return None   # 南寄りは過去3年で有利と言える差が無かったので、目印を出さない
+        pass
 
 
-def get_before(venue, ymd, races):
+def _from_venue_page(venue, ymd, r, reg, wait):
+    """場のサイトの1ページから、展示タイムとオリジナル展示を一度に取る(約0.1秒。公式サイトは1ページ8〜10秒かかる)。
+    番組表 reg {艇: 登番} と6艇とも選手が合うときだけ使う。戻り値: 艇のリスト / [] = まだ展示前 / None = 使えない(公式サイトから取る)"""
+    import original
+    html = original.fetch_html(venue, int(r), ymd, wait=wait, timeout=8)
+    t = original.parse_tenji(venue, html)
+    if sorted(t) != [1, 2, 3, 4, 5, 6] or any(t[b]["regno"] != str(reg.get(b)) for b in t):
+        return None
+    n = sum(t[b]["exhibit_time"] != "" for b in t)
+    if n < 6:
+        return [] if n == 0 else None
+    ori = {o["boat"]: o for o in (original.parse_tamagawa(html) if venue == "05" else original.parse(html))}
+    return [{"boat": b, **t[b], **{c: ori[b][c] for c in ORI_SHOW if b in ori}} for b in sorted(t)]
+
+
+def get_before(venue, ymd, races, regs=None):
+    """展示タイムとオリジナル展示。regs {R: {艇: 登番}}(番組表)があれば、先に場のサイトを見る。取れなければ公式サイトから取る"""
     def one(r):
+        if regs and regs.get(int(r)):
+            try:
+                got = _from_venue_page(venue, ymd, r, regs[int(r)], 0 if len(races) == 1 else 1.0)
+            except Exception:
+                got = None
+            if got:
+                if WEATHER.get((venue, int(r)), {}).get("ymd") != ymd:
+                    _BG.submit(_fetch_weather, venue, ymd, r)
+                return r, got
+            if got == [] and len(races) > 1:   # まとめて取るときは、展示前のレースで公式サイトを待たない
+                return r, []
         try:
             boats, w = bi.parse(bi.fetch_html(venue, ymd, r))
             if w:
-                WEATHER[(venue, int(r))] = w
+                WEATHER[(venue, int(r))] = {**w, "ymd": ymd}
             if boats:   # オリジナル展示(一周・まわり足・直線)も取る。取れなければ展示タイムだけ
                 try:
                     import original
@@ -207,6 +257,33 @@ def rating_strength(L):
         return [0.0] * len(L)
 
 
+# 展示タイムの「いつもの差」。6艇平均との差から、枠のいつもの差を引き、その日より前の直近30走の合計 / (走数+10) をとる(平和島・多摩川での展示)
+EX_OFF = {"04": (-0.0207, -0.0009, 0.0069, 0.0008, 0.0061, 0.0078), "05": (-0.0157, -0.0019, 0.0032, 0.0038, 0.0063, 0.0044)}
+_EXU = {}
+
+
+def exhibit_use(E, L, date):
+    """L の各艇の展示タイムが、本人のいつもより何秒遅いか(マイナスが早い)。6艇そろわなければ NaN"""
+    key = (len(E), E.date.max())
+    if _EXU.get("key") != key:
+        t = E.exhibit_time.where(E.exhibit_time.between(6.0, 7.5))
+        g = t.groupby(E.key)
+        v = (t - g.transform("mean")).where(g.transform("count") == 6) - [EX_OFF[a][int(b) - 1] for a, b in zip(E.venue, E.boat)]
+        X = pd.DataFrame({"regno": E.regno, "date": E.date, "race": E.race, "v": v}).dropna().sort_values(["regno", "date", "race"])
+        _EXU.update(key=key, by={r: (q.date.to_numpy(), q.v.to_numpy()) for r, q in X.groupby("regno")})
+    g = L.groupby("race").exhibit_time
+    d = (L.exhibit_time - g.transform("mean")).where(g.transform("count") == 6)
+    out = []
+    for r, v, b, x in zip(L.regno, L.venue, L.boat, d):
+        h = _EXU["by"].get(str(r))
+        u = h[1][h[0] < date][-30:] if h is not None else np.zeros(0)
+        out.append(x - EX_OFF[v][int(b) - 1] - u.sum() / (len(u) + 10))
+    return out
+
+
+_FORM = {}   # build_live で使い回す、展示に関係ない材料
+
+
 def build_live(date, venue, bent, brace, E, H, mu, sd, before):
     rows = []
     for (v, r, b), d in bent.items():
@@ -229,10 +306,17 @@ def build_live(date, venue, bent, brace, E, H, mu, sd, before):
         v = {(r, b["boat"]): b.get(c, np.nan) for r, boats in before.items() for b in boats}
         L[c] = pd.to_numeric(pd.Series([v.get((r, b), np.nan) for r, b in zip(L.race, L.boat)], index=L.index).replace("", np.nan), errors="coerce")
     L = ori_features(L)
-    fm =history_form(H, L.regno.tolist(), L.boat.tolist())
+    # 直近成績とモーター成績は、展示を取り込んでも変わらない。同じ日・同じ場なら、計算済みのものを使う
+    key = (date, venue, tuple(L.regno), tuple(L.boat), tuple(L.motor_no), tuple(L.motor_2r), len(H), len(E))
+    if key not in _FORM:
+        if len(_FORM) >= 6:
+            _FORM.pop(next(iter(_FORM)), None)
+        _FORM[key] = history_form(H, L.regno.tolist(), L.boat.tolist()), motor_scores(E, L, date, venue)
+    fm, (mo, mx) = _FORM[key]
     for c in ("f10_avg", "f20_st", "c_win_all"):
         L[c] = [fm[(a, b)][c] for a, b in zip(L.regno, L.boat)]
-    L["mo60"], L["mx60"] = motor_scores(E, L, date, venue)
+    L["mo60"], L["mx60"] = mo, mx
+    L["ex_use"] = exhibit_use(E, L, date)
     L["key"] = date + "_" + venue + "_" + L.race.astype(str)
     L["cls"] = L["class"].map({"A1": 3, "A2": 2, "B1": 1, "B2": 0})
     L["rt"] = rating_strength(L)
@@ -434,7 +518,7 @@ def show(venue, date, race_rows, L, show_top):
 APP = {"races": [], "boats": [], "tri": [], "second": [], "third": [], "tri_all": []}   # tri_all: 120通りすべて(Streamlitの出目入力用。JSONには出さない)
 
 
-def condition_tags(venue, race, pkim, p1, mp, easy):
+def condition_tags(venue, race, pkim, p1, mp, easy, date=None):
     """検証で回収率が比較的高かった条件の目印(どれも100%未満。買いの推奨ではない)"""
     tags = []
     if venue == "05":
@@ -451,9 +535,6 @@ def condition_tags(venue, race, pkim, p1, mp, easy):
             tags.append("1号艇有力・9R以降→3連単20点(検証87%)")
     if mp is not None and mp >= 0.25:
         tags.append("万舟注意(25%以上)")
-    wt = wind_tag(venue, race)
-    if wt:
-        tags.append(wt)
     return tags
 
 
@@ -473,7 +554,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
         tn, lv, tr, easy, hard = L.attrs["tide"].get(race, (None, np.nan, 0.0, 0, 0))
     top = np.argsort(-p)
     label = "逃げ有力" if p1 >= 0.55 else ("逃げ不利" if p1 < 0.35 else "拮抗")  # 3連単の確率ベース(検証の条件と同じ定義)
-    tags = condition_tags(venue, race, pkim, p1, mp, easy)
+    tags = condition_tags(venue, race, pkim, p1, mp, easy, date)
     rid = f"{venue}-{int(race)}"
     APP["races"].append({
         "rid": rid, "venue": venue, "venue_name": NAMES[venue], "race": int(race), "date": date, "deadline": d.deadline.iloc[0] or "",
@@ -491,6 +572,7 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
                              "f20_st": None if pd.isna(r.get("f20_st")) else round(float(r.f20_st), 3),
                              "f10": None if pd.isna(r.get("f10_avg")) else round(float(r.f10_avg), 2),
                              "exhibit": None if pd.isna(r.exhibit_time) else float(r.exhibit_time), "motor_2r": float(r.motor_2r),
+                             "mo60": round(float(r.mo60), 4), "ex_use": None if pd.isna(r.ex_use) else round(float(r.ex_use), 3),   # 展示の判定の「良い材料」用
                              "lap": None if pd.isna(r.get("lap_time", np.nan)) else float(r.lap_time),
                              "straight": None if pd.isna(r.get("straight_time", np.nan)) else float(r.straight_time),
                              "turn": None if pd.isna(r.get("turn_time", np.nan)) else float(r.turn_time),

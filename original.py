@@ -40,17 +40,17 @@ def out_path(venue, ymd):
     return OUT / (f"original_{ymd}.csv" if venue == "04" else f"original{venue}_{ymd}.csv")
 
 
-def fetch_html(venue, rr, ymd=""):
+def fetch_html(venue, rr, ymd="", wait=WAIT, timeout=30):
     req = urllib.request.Request(URLS[venue].format(rr=rr, ymd=ymd), headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return ""
         raise
     finally:
-        time.sleep(WAIT)
+        time.sleep(wait)
 
 
 _OFFICIAL = {}
@@ -155,6 +155,25 @@ def parse_tamagawa(html):
             "lap_speed": "", "turn_speed": "", "straight_speed": "",
         })
     return rows
+
+
+def parse_tenji(venue, html):
+    """オリジナル展示と同じページに載っている展示タイム -> {艇: {regno, exhibit_time}}。展示前の艇は exhibit_time が空。
+    多摩川は表の「展示」(col6)、平和島は2枚目「展示情報」の「展示タイム」(t_time)。多摩川は公式の成績と全艇一致を確認済み(24レース)"""
+    if venue == "05":
+        body = re.search(r"<tbody>(.*?)</tbody>", html, re.S) if "オリジナル展示データ" in html else None
+        blocks, waku, cell = re.findall(r"<tr>(.*?)</tr>", body.group(1), re.S) if body else [], r"class='col1 waku tei_color(\d)", r"class=[\"']col6[^\"']*[\"']>(.*?)</td>"
+    else:
+        tb = re.search(r'<table[^>]*id="tyoku02"[^>]*>(.*?)</table>', html, re.S)
+        blocks, waku, cell = re.findall(r"<tbody>(.*?)</tbody>", tb.group(1), re.S) if tb else [], r'class="waku0(\d)"', r'class="t_time[^"]*"[^>]*>(.*?)</td>'
+    out = {}
+    for x in blocks:
+        w, reg, ex = re.search(waku, x), re.search(r"toban=(\d{4})", x), re.search(cell, x, re.S)
+        if not (w and reg and ex):
+            continue
+        v = num(re.sub(r"<[^>]+>", "", ex.group(1)))
+        out[int(w.group(1))] = {"regno": reg.group(1), "exhibit_time": v if v != "" and 5.5 <= v <= 8.5 else ""}
+    return out
 
 
 def run_day(venue, date, only=None, races=None, stop_at_empty=False):

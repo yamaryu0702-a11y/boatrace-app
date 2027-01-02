@@ -72,6 +72,20 @@ st.markdown("""
   .wrap td.race { font-weight:700; color:#22d3ee; font-size:1.05em; }
   .wrap td.hot { color:#fbbf24; background:rgba(251,191,36,.14); font-weight:700; }
   .wrap td.good { color:#34d399; background:rgba(52,211,153,.14); font-weight:700; }
+  .tkb { font-size:.85rem; display:flex; flex-wrap:wrap; gap:0 14px; }
+  .tkb span { white-space:nowrap; }
+  .kmg { columns:2 420px; column-gap:28px; margin-top:8px; }
+  .km { break-inside:avoid; border-top:1px solid #232a36; padding:10px 0; }
+  .kmr { display:grid; grid-template-columns:62px 48px repeat(6,minmax(0,1fr)); gap:3px; align-items:stretch; margin-top:3px; font-size:.85rem; color:#8b97a8; font-variant-numeric:tabular-nums; }
+  .kmr > span { display:grid; place-content:center; min-height:34px; border-radius:6px; text-align:center; }
+  .kmr i { font-style:normal; font-size:.7rem; line-height:1.1; color:#8b97a8; }
+  .kmr > .kmk { justify-content:start; font-size:.78rem; white-space:nowrap; }
+  .kmp { line-height:1.15; } .kmp b { font-weight:400; }
+  .kmr.on { color:#e8edf5; } .kmr.on .kmk { font-weight:700; } .kmr.on .kmp b { font-weight:700; font-size:.95rem; color:#67e8f9; } .kmr.on .kmp .up { color:#7ee29a; font-weight:700; }
+  .kmr > .kmx { font-size:.7rem; color:#5b6675; }
+  .kmh { color:#e8edf5; margin-top:0; } .kmr > .kmn { grid-column:span 2; display:flex; flex-wrap:wrap; align-content:center; justify-content:flex-start; align-items:center; gap:0 4px; text-align:left; line-height:1.25; }
+  .kmn b { font-size:.85rem; white-space:nowrap; } .kmn i { flex-basis:100%; margin-top:4px; color:#9fb0c6; }
+  .kmb { display:flex; flex-wrap:wrap; gap:0 10px; font-size:.78rem; padding:3px 0 5px; color:#c9d4e3; } .kmb span { white-space:nowrap; }
   @media (max-width:640px) { .wrap.evt th, .wrap.evt td { padding-left:6px; padding-right:6px; } }
   .wrap.evx td:first-child:not(:only-child) { vertical-align:middle; } .wrap.evx td.l { white-space:normal; line-height:1.45; } .wrap.evx:not(.evl) td:nth-child(2).l { min-width:9.5em; } .wrap.evl td:first-child { min-width:10.5em; }
   .wrap.evg th { line-height:1.3; } .wrap.evg td:not(:first-child) { text-align:center; } .wrap.evg th:not(:first-child) { text-align:center; }
@@ -1056,7 +1070,6 @@ KX_EXM = {"04":[-0.0207,-0.0009,0.0069,0.0008,0.0061,0.0078],"05":[-0.0157,-0.00
 KX_P = {"差し":[0.1293,0.08866,0.01585,0.02031,0.00385,0.00271],"まくり":[0.15084,0.0359,0.04963,0.05006,0.01298,0.00501],"まくり差し":[0.11557,0.001,0.04647,0.02812,0.03461,0.00783]}   # 選手の率の、コースごとの全国平均(1コースは負け方)
 KX_NIGE = {"04":0.935,"05":0.962}   # 1号艇の1着のうち、逃げの割合
 KX_USUAL = {"04": {2: [10.78,4.09,0.11], 3: [1.98,7.18,4.3], 4: [2.93,4.97,3.01], 5: [0.82,1.84,3.92], 6: [0.91,1.12,1.41]}, "05": {2: [8.41,4.55,0.17], 3: [1.74,5.42,4.29], 4: [1.69,5.25,2.66], 5: [0.39,1.43,3.27], 6: [0.4,0.79,1.24]}}   # ふだんの率%(場ごとの過去3年、差し/まくり/まくり差し)
-KX_SEC = {"04": {2: [54,10,None], 3: [21,17,54], 4: [37,22,40], 5: [30,27,31], 6: [24,33,40]}, "05": {2: [59,15,None], 3: [25,19,58], 4: [33,18,36], 5: [41,22,36], 6: [21,32,45]}}   # その形で勝ったときの、1号艇の2着%
 
 
 def kim_split(v, d, ex, st20, win, g, avg):
@@ -1165,27 +1178,7 @@ def mz_order(mz):
     return o
 
 
-def kim_split_card(v, M, ok):
-    """2〜6号艇の 差し・まくり・まくり差し の確率と、ふだんの何倍か。上に、確率の高い3つと、そのときの1号艇の2着"""
-    sm = '<span style="font-size:.7rem;font-weight:400;color:#8b97a8">'
-    U, S = KX_USUAL[v], KX_SEC[v]
-    top = sorted(((float(M[b - 1, k + 1]), b, k) for b in range(2, 7) for k in range(3)), reverse=True)[:3]
-    top = [x for x in top if x[0] >= 5] or top[:1]   # 5%未満は出さない
-    lead = "".join(f'<div>{chip(b)} <b>{KIM3[k]} {p:.1f}%</b>' + (f' → 1号艇の2着 <b>{S[b][k]}%</b>' if S[b][k] else "") + "</div>" for p, b, k in top)
-
-    def cell(b, k):
-        p, u = float(M[b - 1, k + 1]), U[b][k]
-        if u < .3:   # 2号艇のまくり差しなど、ほとんど無い形
-            return "—", "", "color:#5b6675"
-        x = p / u
-        c = "color:#7ee29a;font-weight:700" if x >= 1.5 else ("color:#8b97a8" if x <= .6 else "")
-        return f'<span style="{c}">{p:.1f}%</span><br>{sm}{x:.1f}倍</span>', "", ""
-
-    rows = [[(chip(b), "l", "")] + [cell(b, k) for k in range(3)] for b in range(2, 7)]
-    sub = "" if ok else '<div style="font-size:.78rem;color:#f0b429;margin-bottom:4px">展示タイムが入る前の見込みです。6艇そろうと計算し直します。</div>'
-    return ('<div class="card"><h4>艇ごとの決まり手の確率(%)</h4>' + sub
-            + '<div style="font-size:.78rem;color:#8b97a8">逃げ以外で確率の高い形(5%以上、3つまで)と、そう決まったときの1号艇の2着</div><div style="font-size:.85rem;line-height:1.9;margin-bottom:6px">' + lead + "</div>"
-            + html_table([("艇", True)] + [(f'{k}<br><span style="font-weight:400">ふだんの何倍</span>', False) for k in KIM3], rows).replace('class="wrap"', 'class="wrap evt"', 1) + "</div>")
+KX_U1 = {'04': 41.6, '05': 51.5}   # ふだんの逃げ%(過去3年)
 
 
 KIM_TEXT = {"差し": "差し", "まくり": "捲り", "まくり差し": "捲り差し"}
@@ -1202,81 +1195,46 @@ def _cover(d, need, mx):
     return out
 
 
-def tenkai_card(t, regs, names):
-    """展開予想と買い方。1着の確率が高い艇ごとに、決まり手(選手の率から)、利を受ける艇、フォーメーションを出す。確率はモデルの3連単"""
-    P = {tuple(int(v) for v in c.split("-")): float(p) for c, p in zip(t.combo, t.prob)}
-    if not P:
-        return ""
-    win = {b: sum(p for c, p in P.items() if c[0] == b) for b in range(1, 7)}
-    g, avg = kim_course_rates(data_stamp())
-
-    def rates(b):
-        reg = regs.get(b, "")
-        if (reg, b) not in g.index:
-            return None
-        x = g.loc[(reg, b)]
-        return {k: (float(x[k]), float(avg.at[b, k])) for k in KIM3}
-
-    r1 = rates(1)
-    blocks, tot_pts, tot_hit = [], 0, 0.0
-    for b in sorted(win, key=lambda k: -win[k]):
-        if win[b] < 8 or len(blocks) >= 4:
-            break
-        w = win[b]
-        c2 = {s: sum(p for c, p in P.items() if c[0] == b and c[1] == s) / w for s in range(1, 7) if s != b}
-        # 展開の説明
-        if b == 1:
-            how = "逃げ"
-            weak = []
-            if r1:
-                for k in KIM3:
-                    v, a = r1[k]
-                    if v >= a * 1.1:
-                        weak.append(f"{LOSE_TEXT[k]}{v * 100:.0f}%(平均{a * 100:.0f})")
-            why = ("1号艇の負け方: " + "・".join(weak) + "。逃げても2着が入れ替わりやすい" if weak else "1号艇の負け方は平均以下。素直な逃げ")
-            ben = "逃げのときは、2・3号艇が2着に来やすい(全国: 2号艇34%・3号艇29%)"
-        else:
-            rb = rates(b)
-            if rb:
-                lift = {k: rb[k][0] / rb[k][1] if rb[k][1] > 0 else 0 for k in KIM3}
-                main = max(KIM3, key=lambda k: rb[k][0])
-                how = KIM_TEXT[main]
-                why = f"{b}号艇の勝ち方({b}コース): " + " / ".join(f"{KIM_TEXT[k]} {rb[k][0] * 100:.1f}%" + ("↑" if lift[k] >= 1.1 else "") for k in KIM3)
-                if r1 and main in r1 and r1[main][0] >= r1[main][1] * 1.1:
-                    why += f"。1号艇も{LOSE_TEXT[main]}やすい({r1[main][0] * 100:.0f}%)"
-            else:
-                main, how, why = None, "—", f"{b}号艇の{b}コースのデータが少ない"
-            if main in ("差し", "まくり差し"):
-                ben = "差し・捲り差しのときは、1号艇が2着に残りやすい(全国: 約5割)"
-            elif main == "まくり":
-                ben = (f"捲りのときは、外隣の{b + 1}号艇が2着に来やすく、1号艇は3着に残りやすい" if b <= 5 else "捲りのときは、1号艇が3着に残りやすい")
-            else:
-                ben = ""
-        # 買い目(フォーメーション)
-        s2 = _cover(c2, 0.60, 3)
-        c3 = {}
-        for (a, s, u), p in P.items():
-            if a == b and s in s2:
-                c3[u] = c3.get(u, 0.0) + p
-        s3 = _cover({k: v / max(sum(c3.values()), 1e-9) for k, v in c3.items()}, 0.70, 4)
-        combos = [(b, s, u) for s in s2 for u in s3 if u != s and u != b]
-        hit = sum(P.get(c, 0.0) for c in combos)
-        tot_pts += len(combos); tot_hit += hit
-        c2txt = " ".join(f"{s}({c2[s] * 100:.0f}%)" for s in sorted(c2, key=lambda k: -c2[k])[:3])
-        blocks.append(
-            f'<div style="border-left:3px solid #22d3ee;padding:4px 10px;margin:6px 0;font-size:.8rem;line-height:1.6">'
-            f'<b>{chip(b)} {names.get(b, "")} の{how}</b>　1着 <b>{w:.0f}%</b><br>'
-            f'<span style="color:#8b97a8">{why}</span><br>'
-            + (f'展開の利: {ben}<br>' if ben else "")
-            + f'2着の候補(モデル): {c2txt}<br>'
-            f'買い目: <b>{b}-{"".join(map(str, sorted(s2)))}-{"".join(map(str, sorted(s3)))}</b>　{len(combos)}点　的中 {hit:.1f}%'
-            + (f'　損益分岐の平均オッズ {len(combos) / hit * 100:.1f}倍' if hit > 0 else "") + '</div>')
-    foot = (f'<p style="font-size:.8rem;margin:8px 0 0">上の展開をすべて買うと: <b>{tot_pts}点</b>　的中 <b>{tot_hit:.1f}%</b>'
-            + (f'　損益分岐の平均オッズ <b>{tot_pts / tot_hit * 100:.1f}倍</b>' if tot_hit > 0 else "") + '</p>'
-            '<div style="font-size:.72rem;color:#8b97a8">1着の確率が8%以上の艇(最大4艇)を、確率の高い順に並べています。決まり手は、その選手がそのコースで最も多く勝っている形です(↑は平均の1.1倍以上)。'
-            '買い目は、2着の候補を確率の合計60%まで、3着の候補を70%まで選んだフォーメーションです。確率はモデルの推定値で、買いの推奨ではありません。'
-            '損益分岐の平均オッズより、実際のオッズが高い目が多い展開ほど、期待値が高くなります。</div>')
-    return '<div class="card"><h4>展開予想と買い方</h4>' + "".join(blocks) + foot + '</div>'
+def tenkai_card(v, M, ok, G, t, names):
+    """艇×決まり手の予想。艇ごとに、決まり手の確率と、そう決まったときの2着の確率・買い目を出す。G: 決まり手ごとの、1着の艇が勝ったときの2・3着の確率(逃げ・差し・まくり・まくり差し × 120通り)"""
+    P0 = {tuple(int(x) for x in c.split("-")): float(p) for c, p in zip(t.combo, t.prob)}
+    PM = list(itertools.permutations(range(1, 7), 3))
+    KN, blocks, every, shown = ["逃げ", *KIM3], [], set(), 0.0
+    for b in range(1, 7):
+        rows = []
+        for k in ((0,) if b == 1 else (1, 2, 3)):
+            p, u = float(M[b - 1, k]), KX_USUAL[v][b][k - 1] if b > 1 else KX_U1[v]
+            if u < .3:   # 2号艇のまくり差しなど、ほとんど無い形
+                continue
+            on, x = p >= 5, p / u
+            q = {c: float(g) for c, g in zip(PM, G[k]) if c[0] == b}
+            z = sum(q.values()) or 1
+            c2 = {s: sum(g for c, g in q.items() if c[1] == s) / z for s in range(1, 7) if s != b}
+            cells = "".join('<span class="kmx">1着</span>' if s == b else
+                            (f'<span style="background:rgba(34,211,238,{min(c2[s], .7) * .62:.2f})">' + (f"<b>{c2[s] * 100:.0f}</b>" if c2[s] >= .1 else f"{c2[s] * 100:.0f}") + "</span>" if on else f"<span>{c2[s] * 100:.0f}</span>") for s in range(1, 7))
+            rows.append(f'<div class="kmr{" on" if on else ""}"><span class="kmk">{KN[k]}</span><span class="kmp"><b>{p:.1f}%</b><i{" class=up" if x >= 1.5 else ""}>{x:.1f}倍</i></span>{cells}</div>')
+            if not on:
+                continue
+            shown += p
+            s2, c3 = _cover(c2, 0.60, 3), {}
+            for (_, s, w), g in q.items():
+                if s in s2:
+                    c3[w] = c3.get(w, 0.0) + g
+            s3 = _cover({w: g / (sum(c3.values()) or 1) for w, g in c3.items()}, 0.70, 4)
+            combos = [(b, s, w) for s in s2 for w in s3 if w != s]
+            every |= set(combos)
+            hit, here = sum(P0.get(c, 0.0) for c in combos), sum(q[c] for c in combos) / z * 100
+            rows.append(f'<div class="kmb"><span>買い目 <b>{b}-{"".join(map(str, sorted(s2)))}-{"".join(map(str, sorted(s3)))}</b></span><span>{len(combos)}点</span><span>的中 {here:.0f}%</span>'
+                        + (f'<span>損益分岐 {len(combos) / hit * 100:.1f}倍</span>' if hit > 0 else "") + "</div>")
+        win = sum(p for c, p in P0.items() if c[0] == b)
+        blocks.append(f'<div class="km"><div class="kmr kmh"><span class="kmn">{chip(b)}<b>{names.get(b, "")}</b><i>1着 {win:.1f}%</i></span>' + "".join(f'<span{" style=opacity:.3" if s == b else ""}>{chip(s)}</span>' for s in range(1, 7)) + "</div>" + "".join(rows) + "</div>")
+    tot = sum(P0.get(c, 0.0) for c in every)
+    sub = "" if ok else '<div style="font-size:.78rem;color:#f0b429;margin-bottom:4px">展示タイムが入る前の見込みです。6艇そろうと計算し直します。</div>'
+    return ('<div class="card"><h4>艇×決まり手の予想</h4>' + sub
+            + '<div style="font-size:.78rem;color:#8b97a8">左が、その決まり手で勝つ確率と、ふだんの何倍か。右の1〜6は、そう決まったときに2着になる確率(%)です。5%以上の形だけ、買い目を出しています。</div>'
+            + '<div class="kmg">' + "".join(blocks) + "</div>"
+            + f'<div class="tkb" style="border-top:1px solid #232a36;padding-top:8px"><span>買い目を出していない決まり方: 合わせて <b>{max(0.0, 100 - shown):.0f}%</b></span></div>'
+            + f'<div class="tkb"><span>上の買い目をすべて買うと: <b>{len(every)}点</b></span><span>的中 <b>{tot:.1f}%</b></span>' + (f'<span>損益分岐 <b>{len(every) / tot * 100:.1f}倍</b></span>' if tot > 0 else "") + "</div></div>")
 
 
 def pair_card(cfg, regs, names, t, pw):
@@ -2518,16 +2476,6 @@ with g1:
     _md = "—" if pd.isna(r.mando) else (f'<span style="color:#f0b429">{int(r.mando)}%(出やすい)</span>' if r.mando >= 25 else f"{int(r.mando)}%")
     st.markdown(f'<div class="card"><h4>決まり手の確率(%)</h4>{kim_bar(r)}<p style="font-size:.8rem;margin:0">型 <b style="{kata(_mx)[1]}">{kata(_mx)[0]}</b>　万舟 <b>{_md}</b>'
                 f'<br>逃げやすいスリットになる確率(平均STからの予想・1着率には不使用) <b>{num(r.get("p_slit"))}%</b></p></div>', unsafe_allow_html=True)
-    if int(race) in KMX:
-        st.markdown(kim_split_card(venue, *KMX[int(race)]), unsafe_allow_html=True)
-        _S = KX_SEC[venue]
-        fold_note("確率: アプリの1着の確率を、「その艇が勝つなら、どの決まり手か」で分けたものです。1艇の3つを足すと、ほぼその艇の1着の確率になります(残りは抜き・恵まれ)。表を縦に足すと、上の棒の差し・まくり・まくり差しと合います。",
-                  "使っている材料: 選手ごとの差し率・まくり率・まくり差し率と、1号艇の差され率・まくられ率・まくり差され率、内側の艇のまくり率、6艇の展示タイム・平均ST・勝率、級別、場。全国24場の約17万レースから、効き方を決めています。",
-                  "差しは選手の率で、まくりは展示タイムで大きく動きます。1号艇の差され率と2号艇の差し率がどちらも高いとき、2号艇の差しは全国で16.5%、どちらも低いときは3.4%でした。",
-                  f"ふだんの何倍: {NAMES[venue]}の過去3年の率とくらべた値です(2号艇の差し {KX_USUAL[venue][2][0]:.1f}%、3号艇のまくり {KX_USUAL[venue][3][1]:.1f}% など)。1.5倍以上は緑、0.6倍以下は灰色。「—」は、ほとんど起きない形です。",
-                  "1号艇の2着: その形で決まったときに、1号艇が2着だった割合(" + NAMES[venue] + "の過去3年)。" + "、".join(f"{b}号艇 " + "・".join(f"{k}{x}%" for k, x in zip(KIM3, _S[b]) if x) for b in range(2, 7)) + "。",
-                  "当たりやすさ: 両場の過去7,949レースでは、2〜6号艇の差し・まくり・まくり差しで決まったレースの60%が、表で確率の高い3つのどれかでした。確率が30%以上と出たときは、実際は25%ほどでした。20%台までは、ほぼ確率どおりです。",
-                  "抜き・恵まれは予想できないので、表に入れていません。", label="艇ごとの決まり手の見方")
 with g2:
     tt = T[T.rid == r.rid].sort_values("rank").head(5)
     has_up = "up" in tt.columns and r.venue == "05"
@@ -2547,11 +2495,23 @@ with g2:
 
 _pw = {int(x.boat): float(x.win) for _, x in bb.iterrows()}
 _nm = {int(x.boat): str(x["name"]) for _, x in bb.iterrows()}
-# 展開予想と4分類のカード(差し・捲り・捲り差し)は、横にスワイプして切り替える(スクロールスナップ)
-_cards = [tenkai_card(_t, _reg, _nm)] + [pair_card(_cfg, _reg, _nm, _t, _pw) for _cfg in PAIRS]
+_k23 = data.get("kim23")   # 決まり手ごとの2・3着の確率(predict.py が作る)
+_g23 = _k23[_k23.rid == r.rid] if _k23 is not None and len(_k23) else []
+if _k23 is None:
+    st.caption("「艇×決まり手の予想」は、アプリの再起動(Manage app → Reboot app)のあとに表示されます。")
+elif int(race) in KMX and len(_g23) == 120:
+    st.markdown(tenkai_card(venue, *KMX[int(race)], _g23[["k0", "k1", "k2", "k3"]].to_numpy(float).T, _t, _nm), unsafe_allow_html=True)
+    fold_note("確率: アプリの1着の確率を、「その艇が勝つなら、どの決まり手か」で分けたものです。選手ごとの差し率・まくり率・まくり差し率、1号艇の負け方、6艇の展示タイム・平均ST・勝率・級別から計算しています。",
+              "2着の確率: 同じ艇が勝つときでも、決まり手によって2着は大きく変わります。まくりでは1号艇が残りにくく、差しとまくり差しでは残りやすい形です。過去7,949レースで、2着の一番手が当たった割合は、決まり手で分けない場合の40%から44%に上がりました(2〜6号艇の差し・まくり・まくり差し)。",
+              f"何倍: {NAMES[venue]}の過去3年の、ふだんの率とくらべた値です。5%以上の形で1.5倍以上なら緑。",
+              "買い目: そう決まったときの2着の候補を合計60%まで(最大3艇)、3着の候補を70%まで(最大4艇)選んだフォーメーションです。買い目の「的中」は、そう決まったときに当たる確率です。いちばん下の「すべて買うと」の的中は、レース全体で当たる確率です。損益分岐は、同じ艇が別の決まり手で勝って当たる分も入れた3連単の確率から計算していて、平均でそれより高いオッズなら期待値が1を超える目安です。買いの推奨ではありません。",
+              "当たりやすさ: 確率は、30%未満ならほぼ書いたとおりです。2〜6号艇の展開で30%以上と出たときは、実際は25%ほどでした(127回)。",
+              "買い目を出していない決まり方: 5%未満の形(薄い字)と、予想できない抜き・恵まれの合計です。2号艇のまくり差しは、ほとんど起きないので出していません。", label="艇×決まり手の予想の見方")
+# 4分類のカード(差し・捲り・捲り差し)は、横にスワイプして切り替える(スクロールスナップ)
+_cards = [pair_card(_cfg, _reg, _nm, _t, _pw) for _cfg in PAIRS]
 _slides = "".join(f'<div style="flex:0 0 100%;scroll-snap-align:start;box-sizing:border-box;padding-right:2px">{c}</div>'
                   for c in _cards)
-st.markdown('<div style="font-size:.75rem;color:#8b97a8;margin:6px 0 2px">◀ 横にスワイプで切り替え(展開予想 / 差し / 捲り / 捲り差し) ▶</div>'
+st.markdown('<div style="font-size:.75rem;color:#8b97a8;margin:6px 0 2px">◀ 横にスワイプで切り替え(差し / 捲り / 捲り差し) ▶</div>'
             '<div style="display:flex;align-items:flex-start;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;gap:12px;scrollbar-width:thin">'
             + _slides + '</div>', unsafe_allow_html=True)
 with st.expander("決まり手の率(6艇。この枠のコースで走ったときの、過去の成績)"):
@@ -2746,7 +2706,7 @@ if sets and any(sets):
     fold_note("「損益分岐」は、その出目のオッズが、この倍率より高ければ、確率から見て期待値がプラスになる目安です(モデルの確率が正しい場合)。",
          "「どれかが当たる確率」は、選んだ出目のどれか1つが的中する確率の合計です。", label="損益分岐・当たる確率とは")
 
-_px = st.expander("各艇が1着のときの、2着の確率(%)(展開予想に出ない穴の艇も、ここで見られます)", key=f"piex_{race}", on_change="rerun")
+_px = st.expander("各艇が1着のときの、2着の確率(%)(決まり手で分けない、全体の確率)", key=f"piex_{race}", on_change="rerun")
 if getattr(_px, "open", True):
     with _px:
         a = st.radio("1着の艇", [1, 2, 3, 4, 5, 6], horizontal=True, format_func=lambda x: f"{EMOJI[x - 1]} {x}号艇", key="pie1", label_visibility="collapsed")

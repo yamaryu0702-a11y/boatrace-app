@@ -428,6 +428,17 @@ def ori_adjust(p, d):
     return q / q.sum()
 
 
+def kim_second_third(t3, tab, bt, g2):
+    """決まり手ごとに、1着の艇が勝ったときの2・3着の確率(決まり手5×120通り、PERMS の順)。tri_probs の2着・3着の部分と同じ式"""
+    u = (t3 / bt) ** g2
+    pb = tab[1] * u
+    pb = pb / pb.sum(2, keepdims=True)
+    pc = tab[2] * u
+    pc = pc / pc.sum(3, keepdims=True)
+    a, b, c = PERMS.T
+    return pb[:, a, b] * pc[:, a, b, c]
+
+
 def predict_venue(L, venue, date):
     pk = pickle.load(open(f"models/v4_{venue}.pkl", "rb"))
     extra = pk["boat_extra"]
@@ -447,6 +458,7 @@ def predict_venue(L, venue, date):
         pkim = np.zeros(len(KIM_NAMES))
         pkim[pk["kimarite_model"].classes_] = pk["kimarite_model"].predict_proba(x)[0]
         p = tri_probs(pkim, w, t3, pk["tables"], pk["bw"], pk["bt"], *pk["gamma"])
+        p_raw = p
         p = boat6_adjust(p)
         p0 = p
         if venue == "05":
@@ -459,6 +471,8 @@ def predict_venue(L, venue, date):
         d["win_prob"] = [float(p[PERMS[:, 0] == i].sum()) for i in range(6)]
         d["top3_prob"] = [float(p[(PERMS == i).any(axis=1)].sum()) for i in range(6)]
         d.attrs["p0"] = p0   # 補正前の3連単確率(「展示↑」の目印用)
+        # 決まり手ごとの2・3着。6号艇とオリジナル展示の補正も、同じ倍率で掛けておく(「艇×決まり手の予想」用)
+        d.attrs["kim23"] = kim_second_third(t3, pk["tables"], pk["bt"], pk["gamma"][1]) * (p / np.clip(p_raw, 1e-15, None))
         race_rows.append((race, d, pkim, p))
     return race_rows, pk
 
@@ -515,7 +529,7 @@ def show(venue, date, race_rows, L, show_top):
     return boat_out, tri_out
 
 
-APP = {"races": [], "boats": [], "tri": [], "second": [], "third": [], "tri_all": []}   # tri_all: 120通りすべて(Streamlitの出目入力用。JSONには出さない)
+APP = {"races": [], "boats": [], "tri": [], "second": [], "third": [], "tri_all": [], "kim23": []}   # tri_all: 120通りすべて(Streamlitの出目入力用)、kim23: 決まり手ごとの2・3着。どちらもJSONには出さない
 
 
 def condition_tags(venue, race, pkim, p1, mp, easy, date=None):
@@ -605,6 +619,9 @@ def collect_app(venue, date, race, d, pkim, p, mp, label, L):
     up = p / np.clip(p0, 1e-12, None) if p0 is not None and len(p0) == len(p) else np.ones(len(p))
     for rank, i in enumerate(top, 1):
         APP["tri_all"].append({"rid": rid, "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 3), "up": round(float(up[i]), 3)})
+    g23 = d.attrs.get("kim23")
+    if g23 is not None:   # k0〜k3: 逃げ・差し・まくり・まくり差しのとき
+        APP["kim23"] += [{"rid": rid, "combo": COMBO[i], **{f"k{k}": float(g23[k, i]) for k in range(4)}} for i in range(len(COMBO))]
     for rank, i in enumerate(top[:12], 1):
         APP["tri"].append({"rid": rid, "venue": venue, "race": int(race), "rank": rank, "combo": COMBO[i], "prob": round(float(p[i]) * 100, 2),
                            "up": round(float(up[i]), 3)})

@@ -22,6 +22,7 @@ from parse import parse_b
 
 JST = dt.timezone(dt.timedelta(hours=9))
 NAMES = {"04": "平和島", "05": "多摩川"}
+DEFAULT_V = "05"   # 両方の場が開催の日に、最初に表示する場
 BOAT = ["#ffffff", "#1a1a1a", "#d93025", "#1a56db", "#f4c20d", "#1e9e4a"]
 EMOJI = ["⚪", "⚫", "🔴", "🔵", "🟡", "🟢"]
 KIM = [("逃げ", "p_nige", "#0e7490"), ("差し", "p_sashi", "#f59e0b"), ("まくり", "p_makuri", "#e11d48"),
@@ -1702,7 +1703,9 @@ if not venues:
     st.info(f"{date_iso} は、平和島・多摩川の開催がありません。")
     st.stop()
 
-venue = st.radio("場", venues, index=venues.index(qp.get("v")) if qp.get("v") in venues else 0, format_func=lambda v: NAMES[v], horizontal=True) if len(venues) > 1 else venues[0]
+# 最初に選ばれている場。リンク(v=)で開いたときはその場、そうでなければ多摩川。開いたときに1回だけ決める(途中で変わると、選んだ場が戻ってしまう)
+_v0 = st.session_state.setdefault("v0", qp.get("v") or DEFAULT_V)
+venue = st.radio("場", venues, index=venues.index(_v0) if _v0 in venues else 0, format_func=lambda v: NAMES[v], horizontal=True) if len(venues) > 1 else venues[0]
 if len(venues) == 1:
     st.subheader(NAMES[venue])
 races = sorted({k[1] for k in bent if k[0] == venue})
